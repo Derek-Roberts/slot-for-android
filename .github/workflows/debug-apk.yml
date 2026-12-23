@@ -2,6 +2,8 @@ name: ARM64 Debug APK (Open-Source Cores + SwanStation)
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['build/psx-debug-apk']
 
 permissions:
   contents: read
