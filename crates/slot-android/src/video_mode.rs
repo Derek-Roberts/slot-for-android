@@ -746,6 +746,8 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
         Platform::Gg | Platform::Ngp | Platform::Ws | Platform::Lynx | Platform::Pokemini => None,
         // PICO-8's own overlays, above.
         Platform::Pico8 => None,
+        // Placeholder until PSX video/bezel config lands.
+        Platform::Psx => None,
         // An Android game draws itself.
         Platform::Android => None,
     }
@@ -808,6 +810,8 @@ pub fn builtin_bezel_offered(platform: Platform, panel: (u32, u32)) -> bool {
         // PICO-8 always plays in Integer: bars of 8% beside that picture.
         Platform::Pico8 => own_place(1.0, platform.picture(), VideoMode::Actual, panel,
             crop_limit(platform)).is_some(),
+        // Placeholder until PSX video/bezel config lands.
+        Platform::Psx => false,
         Platform::Android => false,
     }
 }

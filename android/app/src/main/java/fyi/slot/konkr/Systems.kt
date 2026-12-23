@@ -25,6 +25,7 @@ internal object Systems {
     const val PICO8 = "PICO8"
     const val NEOGEO = "NEOGEO"
     const val PCE = "PCE"
+    const val PSX = "PSX"
 
     /** A Neo Geo game is a whole .zip set (FinalBurn Neo reads it by its
      *  name): "zip" is its cartridge extension, the scan's rom_ext. */
@@ -87,6 +88,8 @@ internal object Systems {
         SystemRow(NEOGEO, listOf("zip", "neo"), listOf("neogeo"), listOf("neogeoaes", "neogeomvs", "neo-geo", "neogeo"), 27, 142, listOf("fbneo", "geolith"), home = true),
         // PC Engine, TurboGrafx-16 and SuperGrafx on one shelf; a .sgx always on Beetle PCE.
         SystemRow(PCE, listOf("pce", "sgx"), listOf("pcengine", "tg16", "supergrafx"), listOf("turbografx16--1", "pc-engine", "pcengine", "tg16", "supergrafx"), 8, 31, listOf("mednafen_pce_fast", "mednafen_pce"), home = true),
+        // PlayStation 1: SwanStation (Software mode); disc images and multi-disc .m3u playlists.
+        SystemRow(PSX, listOf("chd", "pbp", "cue", "iso", "m3u"), listOf("psx", "ps1", "playstation"), listOf("psx", "ps1", "playstation", "sony-playstation"), 12, 57, listOf("swanstation", "swanstation"), home = true),
     )
 
     /** Every shelf key, in the native side's order. */
@@ -156,6 +159,7 @@ internal object Systems {
         "geolith" to "Geolith",
         "mednafen_pce_fast" to "Beetle PCE Fast",
         "mednafen_pce" to "Beetle PCE",
+        "swanstation" to "SwanStation",
     )
 
     val CORE_FOLDERS: Set<String> = FOLDERS.values.toSet()
@@ -253,9 +257,12 @@ internal object Systems {
     }
 
     /** The smallest file that can be a cartridge: a .p8 text cart can be a
-     *  one-line program (its "pico-8 cartridge" header and a few bytes). */
-    fun minRomBytes(ext: String): Int =
-        if (platformFor(ext) == PICO8) 16 else RomSource.MIN_ROM_BYTES
+     *  one-line program, and a PS1 .m3u playlist can name a single short file. */
+    fun minRomBytes(ext: String): Int = when (platformFor(ext)) {
+        PICO8 -> 16
+        PSX -> 4
+        else -> RomSource.MIN_ROM_BYTES
+    }
 
     /** The shelf title of a cart file: its name without the extension, and
      *  without .p8 for a PICO-8 .p8.png. */
@@ -279,6 +286,8 @@ internal object Systems {
         // Both LoROM and HiROM headers, behind a possible 512-byte copier header.
         SNES -> 0x10200
         MD -> 0x200
+        // Optical discs and playlists: no cartridge header needed during scan.
+        PSX -> 16
         else -> RomSource.MIN_ROM_BYTES
     }
 

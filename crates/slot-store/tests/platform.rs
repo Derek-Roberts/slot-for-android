@@ -3,7 +3,7 @@ use slot_store::Platform;
 #[test]
 fn every_platform_has_a_directory() {
     let names: Vec<&str> = Platform::ALL.iter().map(|p| p.dir_name()).collect();
-    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "SMS", "GG", "NGP", "WS", "LYNX", "POKEMINI", "PICO8", "NEOGEO", "PCE", "ANDROID"]);
+    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "SMS", "GG", "NGP", "WS", "LYNX", "POKEMINI", "PICO8", "NEOGEO", "PCE", "PSX", "ANDROID"]);
 }
 
 #[test]
@@ -11,7 +11,7 @@ fn every_platform_is_a_shelf_of_its_own() {
     assert_eq!(Platform::ALL, [Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Sms, Platform::Gg,
         Platform::Ngp, Platform::Ws, Platform::Lynx, Platform::Pokemini, Platform::Pico8,
-        Platform::NeoGeo, Platform::Pce, Platform::Android]);
+        Platform::NeoGeo, Platform::Pce, Platform::Psx, Platform::Android]);
     for (i, p) in Platform::ALL.iter().enumerate() {
         assert!(
             !Platform::ALL[..i].contains(p),
@@ -56,6 +56,12 @@ fn each_platform_takes_only_its_own_extensions() {
     assert!(Platform::Pce.accepts(std::path::Path::new("Bonk's Adventure (USA).pce")));
     assert!(Platform::Pce.accepts(std::path::Path::new("Daimakaimura (Japan).sgx")));
     assert!(!Platform::Pce.accepts(std::path::Path::new("mslugx.zip")));
+    assert!(Platform::Psx.accepts(std::path::Path::new("Metal Gear Solid (USA) (Disc 1).chd")));
+    assert!(Platform::Psx.accepts(std::path::Path::new("Final Fantasy VII (USA).m3u")));
+    assert!(Platform::Psx.accepts(std::path::Path::new("Castlevania.PBP")));
+    assert!(Platform::Psx.accepts(std::path::Path::new("Ridge Racer.cue")));
+    assert!(Platform::Psx.accepts(std::path::Path::new("Crash Bandicoot.iso")));
+    assert!(!Platform::Psx.accepts(std::path::Path::new("Metroid Fusion.gba")));
 }
 
 #[test]
@@ -65,7 +71,7 @@ fn only_the_game_boys_draw_into_the_canvas() {
     assert!(!Platform::Sms.handheld() && !Platform::Gg.handheld());
     assert!(!Platform::Ngp.handheld() && !Platform::Ws.handheld());
     assert!(!Platform::Lynx.handheld() && !Platform::Pokemini.handheld() && !Platform::Pico8.handheld());
-    assert!(!Platform::NeoGeo.handheld() && !Platform::Pce.handheld());
+    assert!(!Platform::NeoGeo.handheld() && !Platform::Pce.handheld() && !Platform::Psx.handheld());
     for p in Platform::ALL {
         assert_eq!(Platform::parse(p.dir_name()), Some(p));
     }

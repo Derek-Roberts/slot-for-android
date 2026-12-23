@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 /// GBA Video (upstream's GBAV).
 pub const SHELF_KEYS: [&str; slot_store::Platform::ALL.len() + 3] = [
     "GBA", "GB", "GBC", "NES", "SNES", "MD", "SMS", "GG", "NGP", "WS", "LYNX", "POKEMINI", "PICO8",
-    "NEOGEO", "PCE", "ANDROID",
+    "NEOGEO", "PCE", "PSX", "ANDROID",
     "Recents", "Favorites", "GBAV",
 ];
 

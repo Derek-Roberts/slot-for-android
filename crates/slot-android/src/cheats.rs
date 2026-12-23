@@ -43,6 +43,8 @@ fn pack(platform: Platform) -> &'static [u8] {
         // PC Engine: Beetle PCE Fast's codes (Beetle PCE, the SuperGrafx
         // games' core, applies none).
         Platform::Pce => include_bytes!("../cheats/pce.cht.z"),
+        // PlayStation 1: no bundled pack (custom cheats live in CustomCheats/PSX/).
+        Platform::Psx => &[],
         // FinalBurn Neo and Geolith apply no libretro cheats (FinalBurn Neo
         // reads its own cheat files as core options).
         Platform::NeoGeo => &[],

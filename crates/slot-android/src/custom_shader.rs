@@ -30,7 +30,7 @@ const MAX_REFERENCES: usize = 8;
 pub fn family(platform: Platform) -> Option<&'static str> {
     use Platform::*;
     match platform {
-        Nes | Snes | Md | Sms | Pce | NeoGeo => Some(CRT),
+        Nes | Snes | Md | Sms | Pce | NeoGeo | Psx => Some(CRT),
         Gb | Gbc | Gba | Gg | Ngp | Ws | Lynx | Pico8 => Some(LCD),
         Pokemini | Android => None,
     }

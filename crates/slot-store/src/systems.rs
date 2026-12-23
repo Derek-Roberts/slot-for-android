@@ -32,7 +32,7 @@ pub struct System {
     pub handheld: bool,
 }
 
-pub const SYSTEMS: [System; 16] = [
+pub const SYSTEMS: [System; 17] = [
     System {
         platform: Platform::Gba, name: "Game Boy Advance", dir: "GBA",
         extensions: &["gba"], folders: &["gba"], romm: &["gba"],
@@ -151,6 +151,16 @@ pub const SYSTEMS: [System; 16] = [
         romm: &["turbografx16--1", "pc-engine", "pcengine", "tg16", "supergrafx"],
         retroachievements: 8, screenscraper: 31,
         cores: [Core::BeetlePceFast, Core::BeetlePce], picture: (256, 224), handheld: false,
+    },
+    // PlayStation 1 (PSX): SwanStation (libretro fork of DuckStation) in
+    // Software mode. RetroAchievements console ID 12; ScreenScraper 57.
+    System {
+        platform: Platform::Psx, name: "PlayStation", dir: "PSX",
+        extensions: &["chd", "pbp", "cue", "iso", "m3u"],
+        folders: &["psx", "ps1", "playstation"],
+        romm: &["psx", "ps1", "playstation", "sony-playstation"],
+        retroachievements: 12, screenscraper: 57,
+        cores: [Core::SwanStation, Core::SwanStation], picture: (320, 240), handheld: false,
     },
     // The installed Android games (3.5.0): their own apps play them. No
     // files, folders, RomM, RetroAchievements or ScreenScraper; Core::Android

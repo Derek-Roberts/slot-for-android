@@ -392,6 +392,8 @@ impl Bezel {
             Platform::Pico8 => &Self::PICO8,
             Platform::NeoGeo => &Self::NEOGEO,
             Platform::Pce => &Self::PCE,
+            // Placeholder until PSX bezel/settings land.
+            Platform::Psx => &[Bezel::None],
             // An Android game draws itself: no overlay.
             Platform::Android => &[Bezel::None],
         }

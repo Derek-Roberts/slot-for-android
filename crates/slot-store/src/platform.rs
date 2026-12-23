@@ -30,27 +30,29 @@ pub enum Platform {
     NeoGeo,
     /// PC Engine, TurboGrafx-16 and SuperGrafx HuCards: one shelf.
     Pce,
+    /// PlayStation 1 (PSX).
+    Psx,
     /// The Android games installed on the device (3.5.0): no ROM, no core
     /// of slot.'s; a cart starts the game's own app.
     Android,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 16] = [
+    pub const ALL: [Platform; 17] = [
         Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md,
         Platform::Sms, Platform::Gg, Platform::Ngp, Platform::Ws,
         Platform::Lynx, Platform::Pokemini, Platform::Pico8,
-        Platform::NeoGeo, Platform::Pce, Platform::Android,
+        Platform::NeoGeo, Platform::Pce, Platform::Psx, Platform::Android,
     ];
 
     /// The systems slot. emulates: every one but Android's games.
-    pub const EMULATED: [Platform; 15] = [
+    pub const EMULATED: [Platform; 16] = [
         Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md,
         Platform::Sms, Platform::Gg, Platform::Ngp, Platform::Ws,
         Platform::Lynx, Platform::Pokemini, Platform::Pico8,
-        Platform::NeoGeo, Platform::Pce,
+        Platform::NeoGeo, Platform::Pce, Platform::Psx,
     ];
 
     /// An Android game: its cart starts an installed app, not a ROM.

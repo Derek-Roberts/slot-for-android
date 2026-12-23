@@ -36,12 +36,14 @@ pub enum Outline {
     /// The Neo Geo AES cart and the HuCard (3.2.0).
     NeoGeo,
     Pce,
+    /// PlayStation 1 disc.
+    Psx,
     /// slot.'s Android cart (3.5.0).
     Android,
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 30] = [
+    pub const NAMES: [(Outline, &'static str); 31] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -71,6 +73,7 @@ impl Outline {
         (Outline::Pico8, "pico8"),
         (Outline::NeoGeo, "neogeo"),
         (Outline::Pce, "pce"),
+        (Outline::Psx, "psx"),
         (Outline::Android, "android"),
     ];
 
@@ -108,6 +111,7 @@ impl Outline {
             Outline::Pico8 => Some(Platform::Pico8),
             Outline::NeoGeo => Some(Platform::NeoGeo),
             Outline::Pce => Some(Platform::Pce),
+            Outline::Psx => Some(Platform::Psx),
             Outline::Android => Some(Platform::Android),
         }
     }

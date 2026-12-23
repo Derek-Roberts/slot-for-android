@@ -97,7 +97,7 @@ PLATFORMS = {
 }
 SS_SYSTEM = {'GB': 9, 'GBC': 10, 'GBA': 12, 'NES': 3, 'SNES': 4, 'MD': 1,
              'NGP': 25, 'NGPC': 82, 'WS': 45, 'WSC': 46, 'GG': 21, 'SMS': 2, 'LYNX': 28,
-             'POKEMINI': 211, 'PICO8': 234, 'PCE': 31, 'NEOGEO': 142,
+             'POKEMINI': 211, 'PICO8': 234, 'PCE': 31, 'NEOGEO': 142, 'PSX': 57,
              '32X': 19, 'N64': 14}
 # More No-Intro dats a platform's index takes in, each with its own ScreenScraper system and
 # file extension: the SuperGrafx's few cards share the PC Engine's shelf.

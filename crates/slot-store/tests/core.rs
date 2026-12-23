@@ -325,3 +325,17 @@ fn the_neo_geo_file_and_the_supergrafx_impose_their_core() {
         assert_eq!(Core::parse(core.as_str()), Some(core));
     }
 }
+
+#[test]
+fn playstation_runs_on_swanstation() {
+    use slot_store::{Core, Platform};
+    assert_eq!(Core::default_for(Platform::Psx), Core::SwanStation);
+    assert_eq!(Core::alternate_for(Platform::Psx), Core::SwanStation);
+    assert!(Core::SwanStation.runs(Platform::Psx));
+    assert!(!Core::SwanStation.runs(Platform::Gba));
+    assert_eq!(Core::SwanStation.as_str(), "swanstation");
+    assert_eq!(Core::SwanStation.text(), "SwanStation");
+    assert_eq!(Core::SwanStation.socket(), 0);
+    assert!(!Core::SwanStation.netplay());
+    assert_eq!(Core::parse("swanstation"), Some(Core::SwanStation));
+}

@@ -69,6 +69,8 @@ impl HomeMould {
             Platform::NeoGeo => Some(HomeMould::NeoGeo),
             Platform::Pce => Some(HomeMould::Pce),
             Platform::Android => Some(HomeMould::Android),
+            // Placeholder until PSX disc mould lands.
+            Platform::Psx => None,
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
         }
     }
@@ -250,6 +252,8 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
         Platform::NeoGeo => HomeSystem::NeoGeo,
         Platform::Pce => HomeSystem::Pce,
         Platform::Android => HomeSystem::Android,
+        // Placeholder until PSX disc mould lands.
+        Platform::Psx => return None,
         Platform::Gba | Platform::Gb | Platform::Gbc => return None,
     };
     let (mould, colour, glitter) = home_pick(system, stem, region, maker);

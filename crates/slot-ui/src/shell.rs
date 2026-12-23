@@ -128,7 +128,7 @@ pub fn shell_for(cart: &Cart) -> Shell {
         Platform::Gb | Platform::Gbc => gb_shell_for(&cart.rom),
         Platform::Nes | Platform::Snes | Platform::Md | Platform::Sms | Platform::Gg
         | Platform::Ngp | Platform::Ws | Platform::Lynx | Platform::Pokemini | Platform::Pico8
-        | Platform::NeoGeo | Platform::Pce | Platform::Android => crate::home::home_mould_of(cart)
+        | Platform::NeoGeo | Platform::Pce | Platform::Psx | Platform::Android => crate::home::home_mould_of(cart)
             .map_or(DEFAULT_SHELL, |m| shell(m.art().colour, Finish::Solid)),
     }
 }
@@ -425,6 +425,8 @@ pub fn system_swatches(platform: Platform) -> &'static [Swatch] {
         Platform::Pico8 => PICO8_SWATCHES,
         Platform::NeoGeo => NEOGEO_SWATCHES,
         Platform::Pce => PCE_SWATCHES,
+        // Placeholder until PSX swatches land.
+        Platform::Psx => NES_SWATCHES,
         Platform::Android => ANDROID_SWATCHES,
     }
 }
