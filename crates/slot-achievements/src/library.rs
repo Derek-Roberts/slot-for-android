@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage;
 
+const PSX_HASH_VERSION: u8 = 2;
+
 #[derive(Serialize, Deserialize)]
 struct Entry {
     size: u64,
@@ -17,9 +19,24 @@ struct Entry {
     checked_at: u64,
     #[serde(default)]
     badge_version: u8,
+    #[serde(default)]
+    hash_version: u8,
 }
 
 type Index = BTreeMap<PathBuf, Entry>;
+
+fn required_hash_version(path: &Path) -> u8 {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(ext.as_str(), "chd" | "pbp" | "cue" | "iso" | "m3u" | "") {
+        PSX_HASH_VERSION
+    } else {
+        0
+    }
+}
 
 fn fingerprint(path: &Path) -> Result<(u64, u128), String> {
     let metadata = path.metadata().map_err(|_| "Cannot read ROM metadata")?;
@@ -33,12 +50,15 @@ fn fingerprint(path: &Path) -> Result<(u64, u128), String> {
 
 pub(crate) fn hash(dir: &Path, path: &Path) -> Result<String, String> {
     let (size, modified_ns) = fingerprint(path)?;
+    let want_version = required_hash_version(path);
     let index_path = dir.join("library.json");
     let mut index: Index = storage::read(&index_path).unwrap_or_default();
-    if let Some(entry) = index
-        .get(path)
-        .filter(|e| e.size == size && e.modified_ns == modified_ns && modified_ns != 0)
-    {
+    if let Some(entry) = index.get(path).filter(|e| {
+        e.size == size
+            && e.modified_ns == modified_ns
+            && modified_ns != 0
+            && e.hash_version >= want_version
+    }) {
         return Ok(entry.hash.clone());
     }
     let hash = content_hash(path)?;
@@ -51,6 +71,7 @@ pub(crate) fn hash(dir: &Path, path: &Path) -> Result<String, String> {
             hash: hash.clone(),
             checked_at: 0,
             badge_version: 0,
+            hash_version: want_version,
         },
     );
     let _ = storage::write(&index_path, &index);
@@ -179,4 +200,70 @@ pub(crate) fn content_hash(path: &Path) -> Result<String, String> {
         md5.consume(&buffer[..n]);
     }
     Ok(format!("{:x}", md5.compute()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::psx_hash::tests::{build_psx_exe, build_synthetic_iso, expected_psx_md5};
+
+    #[test]
+    fn cached_psx_entries_without_hash_version_2_rehash_automatically() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = build_psx_exe(&vec![0x5Au8; 2048]);
+        let cnf = b"BOOT=cdrom:\\Slus_005.98;1\r\n";
+        let iso = build_synthetic_iso(Some(cnf), None, "SLUS_005.98", &exe);
+        let iso_path = dir.path().join("gex.iso");
+        std::fs::write(&iso_path, &iso).unwrap();
+        let (iso_size, iso_modified) = fingerprint(&iso_path).unwrap();
+
+        let gba_path = dir.path().join("game.gba");
+        std::fs::write(&gba_path, vec![0xAAu8; 512]).unwrap();
+        let (gba_size, gba_modified) = fingerprint(&gba_path).unwrap();
+
+        // Seed a legacy library.json with no hash_version field (deserializes as 0).
+        let stale_psx_hash = expected_psx_md5("SLUS_005.98", &exe);
+        let cached_gba_hash = "11111111111111111111111111111111";
+        let legacy_json = serde_json::json!({
+            iso_path.to_string_lossy().to_string(): {
+                "size": iso_size,
+                "modified_ns": iso_modified,
+                "hash": stale_psx_hash,
+                "checked_at": 100,
+                "badge_version": 2
+            },
+            gba_path.to_string_lossy().to_string(): {
+                "size": gba_size,
+                "modified_ns": gba_modified,
+                "hash": cached_gba_hash,
+                "checked_at": 100,
+                "badge_version": 2
+            }
+        });
+        std::fs::write(
+            dir.path().join("library.json"),
+            serde_json::to_vec(&legacy_json).unwrap(),
+        )
+        .unwrap();
+
+        // PSX entry with hash_version < 2 must rehash to the verbatim mixed-case digest.
+        let expected_verbatim = expected_psx_md5("Slus_005.98", &exe);
+        let computed = hash(dir.path(), &iso_path).unwrap();
+        assert_eq!(computed, expected_verbatim);
+        assert_ne!(computed, stale_psx_hash);
+
+        let updated: Index = storage::read(&dir.path().join("library.json")).unwrap();
+        assert_eq!(updated[&iso_path].hash_version, PSX_HASH_VERSION);
+        assert_eq!(updated[&iso_path].hash, expected_verbatim);
+
+        // Non-PSX entry with hash_version == 0 still reuses its cached hash.
+        assert_eq!(hash(dir.path(), &gba_path).unwrap(), cached_gba_hash);
+
+        // Once hash_version == 2 is recorded, PSX entries reuse the cache.
+        let mut with_sentinel = updated;
+        let sentinel = "22222222222222222222222222222222";
+        with_sentinel.get_mut(&iso_path).unwrap().hash = sentinel.into();
+        storage::write(&dir.path().join("library.json"), &with_sentinel).unwrap();
+        assert_eq!(hash(dir.path(), &iso_path).unwrap(), sentinel);
+    }
 }

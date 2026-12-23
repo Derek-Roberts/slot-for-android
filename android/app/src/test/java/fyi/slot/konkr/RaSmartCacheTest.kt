@@ -76,4 +76,68 @@ class RaSmartCacheTest {
             RaSmartCache.psxHasher = null
         }
     }
+
+    @Test fun cachedPlayStationEntriesWithoutPsxV2FlagMustBeRehashed() {
+        val root = java.nio.file.Files.createTempDirectory("ra-smart-cache-psx").toFile()
+        try {
+            val tree = "content://com.android.externalstorage.documents/tree/primary%3AROMs"
+            val legacyUri = "content://com.android.externalstorage.documents/document/gex.chd"
+            val v2Uri = "content://com.android.externalstorage.documents/document/ctr.chd"
+            java.io.File(root, "ra-smart-rom-index-v1.json").writeText(
+                """
+                {
+                  "schema": 1,
+                  "root": "$tree",
+                  "entries": [
+                    {
+                      "uri": "$legacyUri",
+                      "size": 162183970,
+                      "modified": 1700000000000,
+                      "md5": "72ccdd9c425d2f26f2e0464ae4a4f3b8",
+                      "lynx_v2": true
+                    },
+                    {
+                      "uri": "$v2Uri",
+                      "size": 318000000,
+                      "modified": 1700000000001,
+                      "md5": "e5e13057a965c79ba7fc2334993baec2",
+                      "lynx_v2": true,
+                      "psx_v2": true
+                    }
+                  ]
+                }
+                """.trimIndent(),
+                Charsets.UTF_8,
+            )
+
+            val loaded = RaSmartCache.loadIndex(root, tree)
+            val legacy = loaded[legacyUri]!!
+            assertFalse(legacy.psxVerbatim)
+            assertFalse(
+                RaSmartCache.canReuseForConsole(
+                    legacy,
+                    legacy.size,
+                    legacy.modified,
+                    RaSmartCache.PSX_CONSOLE,
+                )
+            )
+            // Non-PSX consoles are unaffected by the missing psx_v2 flag.
+            assertTrue(
+                RaSmartCache.canReuseForConsole(legacy, legacy.size, legacy.modified, 5)
+            )
+
+            val current = loaded[v2Uri]!!
+            assertTrue(current.psxVerbatim)
+            assertTrue(
+                RaSmartCache.canReuseForConsole(
+                    current,
+                    current.size,
+                    current.modified,
+                    RaSmartCache.PSX_CONSOLE,
+                )
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

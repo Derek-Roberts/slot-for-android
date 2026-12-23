@@ -37,14 +37,29 @@ internal object RaSmartCache {
             it.length == 32 && it.all { c -> c in '0'..'9' || c in 'a'..'f' }
         }
 
-    /** [lynxHeaderless]: hashed by 3.0-rc2 or later, a Lynx cart without its header. */
-    internal data class Fingerprint(val size: Long, val modified: Long, val md5: String,
-                                    val lynxHeaderless: Boolean = true)
+    /** [lynxHeaderless]: hashed by 3.0-rc2 or later, a Lynx cart without its header.
+     *  [psxVerbatim]: hashed with verbatim SYSTEM.CNF boot path casing and subdirectory. */
+    internal data class Fingerprint(
+        val size: Long,
+        val modified: Long,
+        val md5: String,
+        val lynxHeaderless: Boolean = true,
+        val psxVerbatim: Boolean = true,
+    )
 
     internal fun canReuse(cached: Fingerprint?, size: Long, modified: Long): Boolean =
         cached != null && size > 0 && modified > 0 &&
             cached.size == size && cached.modified == modified &&
             cached.md5.length == 32 && cached.md5.all { it in '0'..'9' || it in 'a'..'f' }
+
+    internal fun canReuseForConsole(
+        cached: Fingerprint?,
+        size: Long,
+        modified: Long,
+        console: Int,
+    ): Boolean = cached != null && canReuse(cached, size, modified) &&
+        (console != LYNX_CONSOLE || cached.lynxHeaderless) &&
+        (console != PSX_CONSOLE || cached.psxVerbatim)
 
     /** RetroAchievements' Arcade id: a Neo Geo set on FinalBurn Neo. */
     private const val ARCADE_CONSOLE = 27
@@ -146,7 +161,7 @@ internal object RaSmartCache {
         return chosen.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
-    private fun loadIndex(root: File, tree: String): Map<String, Fingerprint> {
+    internal fun loadIndex(root: File, tree: String): Map<String, Fingerprint> {
         val file = File(root, INDEX_FILE)
         if (!file.isFile || file.length() !in 1L..MAX_LIBRARY_BYTES) return emptyMap()
         return try {
@@ -159,9 +174,13 @@ internal object RaSmartCache {
                 val item = entries.optJSONObject(i) ?: continue
                 val uri = item.optString("uri")
                 if (!uri.startsWith("content://")) continue
-                result[uri] = Fingerprint(item.optLong("size", -1),
-                    item.optLong("modified", -1), item.optString("md5"),
-                    item.optBoolean("lynx_v2", false))
+                result[uri] = Fingerprint(
+                    item.optLong("size", -1),
+                    item.optLong("modified", -1),
+                    item.optString("md5"),
+                    item.optBoolean("lynx_v2", false),
+                    item.optBoolean("psx_v2", false),
+                )
             }
             result
         } catch (_: Exception) {
@@ -174,7 +193,8 @@ internal object RaSmartCache {
         for ((uri, value) in entries) {
             array.put(JSONObject().put("uri", uri).put("size", value.size)
                 .put("modified", value.modified).put("md5", value.md5)
-                .put("lynx_v2", value.lynxHeaderless))
+                .put("lynx_v2", value.lynxHeaderless)
+                .put("psx_v2", value.psxVerbatim))
         }
         val data = JSONObject().put("schema", SCHEMA).put("root", tree)
             .put("entries", array).toString().toByteArray(Charsets.UTF_8)
@@ -222,9 +242,10 @@ internal object RaSmartCache {
             val size = item.optLong("size", -1)
             val modified = item.optLong("modified", -1)
             try {
-                // 3.0-rc1 fingerprinted Lynx carts with their header: hash them again.
+                // 3.0-rc1 fingerprinted Lynx carts with their header; early PSX
+                // builds uppercased/stripped SYSTEM.CNF boot paths: rehash both.
                 val hash = existing[uriText]?.takeIf {
-                    canReuse(it, size, modified) && (console != LYNX_CONSOLE || it.lynxHeaderless)
+                    canReuseForConsole(it, size, modified, console)
                 }?.md5 ?: hashRom(context, Uri.parse(uriText),
                     item.optString("filename").ifBlank {
                         Uri.parse(uriText).lastPathSegment.orEmpty()

@@ -12,10 +12,12 @@ pub(crate) fn psx_bios_present(bios: &Path) -> bool {
     PSX_BIOS_FILES.iter().any(|name| bios.join(name).is_file())
 }
 
-/// Core options applied to SwanStation before `retro_load_game` (Software GPU
-/// for RetroAchievements and CRT shaders, Libretro Memory Card 1 for .srm
-/// saves, DualShock with digital D-pad + rumble, ARM64 recompiler).
-pub(crate) const SWANSTATION_OPTIONS: [(&str, &str); 9] = [
+/// Core options applied to SwanStation before `retro_load_game` (authentic
+/// BIOS boot intro instead of Android's Fast Boot default, Software GPU for
+/// RetroAchievements and CRT shaders, Libretro Memory Card 1 for .srm saves,
+/// DualShock with digital D-pad + rumble, ARM64 recompiler).
+pub(crate) const SWANSTATION_OPTIONS: [(&str, &str); 10] = [
+    ("swanstation_BIOS_PatchFastBoot", "false"),
     ("swanstation_GPU_Renderer", "Software"),
     ("swanstation_GPU_ResolutionScale", "1"),
     ("swanstation_GPU_TrueColor", "false"),
@@ -1097,7 +1099,8 @@ mod psx_open_tests {
     #[test]
     fn swanstation_options_use_software_gpu_libretro_memcard_and_dualshock_rumble() {
         let opt = |key: &str| SWANSTATION_OPTIONS.iter().find(|&&(k, _)| k == key).map(|&(_, v)| v);
-        assert_eq!(SWANSTATION_OPTIONS.len(), 9);
+        assert_eq!(SWANSTATION_OPTIONS.len(), 10);
+        assert_eq!(opt("swanstation_BIOS_PatchFastBoot"), Some("false"));
         assert_eq!(opt("swanstation_GPU_Renderer"), Some("Software"));
         assert_eq!(opt("swanstation_GPU_ResolutionScale"), Some("1"));
         assert_eq!(opt("swanstation_GPU_TrueColor"), Some("false"));

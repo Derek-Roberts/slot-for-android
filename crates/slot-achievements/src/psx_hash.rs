@@ -1,9 +1,10 @@
 //! RetroAchievements PlayStation 1 disc hashing (`rc_hash_psx`).
 //!
-//! Matches `rcheevos`'s `rc_hash_cd_playstation`: reads the ISO9660 Primary
-//! Volume Descriptor on Track 1, parses `SYSTEM.CNF` for `BOOT = cdrom:\...`
-//! (falling back to `PSX.EXE`), validates the `PS-X EXE` header (`t_size` at
-//! offset `0x1C`), and hashes `MD5(EXE_FILENAME_UPPERCASE + exe_bytes[0..size])`.
+//! Matches `rcheevos`'s `rc_hash_psx`: reads the ISO9660 Primary Volume
+//! Descriptor on Track 1, parses `SYSTEM.CNF` for `BOOT = cdrom:\...`
+//! (falling back to `PSX.EXE`), checks the `PS-X EX` header (`t_size` at
+//! offset `0x1C`, falling back to the ISO file size), and hashes
+//! `MD5(verbatim_exe_path + exe_bytes[0..size])`.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -120,37 +121,51 @@ fn resolve_relative_path(base_dir: &Path, entry: &str) -> PathBuf {
 
 fn hash_cd_reader(reader: &mut dyn SectorReader) -> Result<String, String> {
     let (root_lba, root_size) = read_iso_root(reader)?;
-    let boot_path = match find_iso_file(reader, root_lba, root_size, "SYSTEM.CNF")? {
+    let (exe_name, exe_entry) = match find_iso_file(reader, root_lba, root_size, "SYSTEM.CNF")? {
         Some((cnf_lba, cnf_size)) => {
             let cnf_bytes = read_iso_file_bytes(reader, cnf_lba, cnf_size.min(16 * 1024))?;
-            parse_system_cnf(&cnf_bytes).unwrap_or_else(|| "PSX.EXE".to_string())
+            if let Some(boot_path) = parse_system_cnf(&cnf_bytes) {
+                if let Some(found) = find_iso_file(reader, root_lba, root_size, &boot_path)? {
+                    (boot_path, Some(found))
+                } else {
+                    (
+                        "PSX.EXE".to_string(),
+                        find_iso_file(reader, root_lba, root_size, "PSX.EXE")?,
+                    )
+                }
+            } else {
+                (
+                    "PSX.EXE".to_string(),
+                    find_iso_file(reader, root_lba, root_size, "PSX.EXE")?,
+                )
+            }
         }
-        None => "PSX.EXE".to_string(),
+        None => (
+            "PSX.EXE".to_string(),
+            find_iso_file(reader, root_lba, root_size, "PSX.EXE")?,
+        ),
     };
-    let (exe_lba, _exe_file_size) = find_iso_file(reader, root_lba, root_size, &boot_path)?
-        .ok_or_else(|| format!("PlayStation boot executable not found: {boot_path}"))?;
+    let (exe_lba, exe_file_size) =
+        exe_entry.ok_or_else(|| format!("PlayStation boot executable not found: {exe_name}"))?;
 
     let mut sector = [0u8; SECTOR_USER_BYTES];
     if !reader.read_sector(exe_lba, &mut sector)? {
         return Err("Cannot read PlayStation boot executable header".into());
     }
-    if &sector[0..8] != b"PS-X EXE" {
-        return Err("Boot file is not a valid PS-X EXE".into());
+    let total_size = if &sector[0..7] == b"PS-X EX" {
+        let t_size =
+            u32::from_le_bytes([sector[0x1C], sector[0x1D], sector[0x1E], sector[0x1F]]) as u64;
+        0x800u64.saturating_add(t_size)
+    } else {
+        exe_file_size as u64
     }
-    let t_size =
-        u32::from_le_bytes([sector[0x1C], sector[0x1D], sector[0x1E], sector[0x1F]]) as u64;
-    let total_size = (0x800u64.saturating_add(t_size)).min(MAX_PSX_EXE_BYTES);
+    .min(MAX_PSX_EXE_BYTES);
 
-    // Hash only the uppercase filename (without directory prefix or ;1 version)
-    // followed by the executable header + code payload.
-    let exe_filename = boot_path
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(&boot_path)
-        .to_ascii_uppercase();
-
+    // Match rcheevos hash_disc.c: hash the verbatim relative path from
+    // SYSTEM.CNF (preserving original case and subdirectory prefix) followed
+    // by the executable bytes.
     let mut md5 = md5::Context::new();
-    md5.consume(exe_filename.as_bytes());
+    md5.consume(exe_name.as_bytes());
 
     let first_chunk = (total_size as usize).min(SECTOR_USER_BYTES);
     md5.consume(&sector[..first_chunk]);
@@ -332,15 +347,16 @@ fn parse_system_cnf(bytes: &[u8]) -> Option<String> {
         let Some(rhs) = after_ws.strip_prefix('=') else {
             continue;
         };
-        let mut value = rhs.trim();
+        let mut value = rhs.trim_start();
         if value.len() >= 6 && value[..6].eq_ignore_ascii_case("cdrom:") {
             value = &value[6..];
         }
         value = value.trim_start_matches(['\\', '/']);
-        if let Some(semi) = value.find(';') {
-            value = &value[..semi];
+        if let Some(stop) =
+            value.find(|c: char| c == ';' || c.is_ascii_whitespace() || c == '\0')
+        {
+            value = &value[..stop];
         }
-        let value = value.trim_end_matches(|c: char| c.is_ascii_whitespace() || c == '\0');
         if !value.is_empty() {
             return Some(value.to_string());
         }
@@ -1408,12 +1424,12 @@ fn be_u64(b: &[u8]) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::psx_decompress::tests::encode_deflate_stored;
 
     /// Build a minimal valid PS-X EXE (2048-byte header + `payload`).
-    fn build_psx_exe(payload: &[u8]) -> Vec<u8> {
+    pub(crate) fn build_psx_exe(payload: &[u8]) -> Vec<u8> {
         let mut exe = vec![0u8; 0x800 + payload.len()];
         exe[0..8].copy_from_slice(b"PS-X EXE");
         exe[0x1C..0x20].copy_from_slice(&(payload.len() as u32).to_le_bytes());
@@ -1421,9 +1437,9 @@ mod tests {
         exe
     }
 
-    fn expected_psx_md5(exe_filename_upper: &str, exe_bytes: &[u8]) -> String {
+    pub(crate) fn expected_psx_md5(exe_name: &str, exe_bytes: &[u8]) -> String {
         let mut md5 = md5::Context::new();
-        md5.consume(exe_filename_upper.as_bytes());
+        md5.consume(exe_name.as_bytes());
         md5.consume(exe_bytes);
         format!("{:x}", md5.compute())
     }
@@ -1447,7 +1463,7 @@ mod tests {
 
     /// Build a minimal ISO9660 disc image (2048-byte sectors) containing an
     /// optional `SYSTEM.CNF` and an executable either in root or a subdir.
-    fn build_synthetic_iso(
+    pub(crate) fn build_synthetic_iso(
         system_cnf: Option<&[u8]>,
         subdir: Option<&str>,
         exe_name: &str,
@@ -1834,20 +1850,43 @@ mod tests {
     }
 
     #[test]
-    fn psx_hash_handles_subdirectories_case_insensitivity_and_psx_exe_fallback() {
+    fn psx_hash_preserves_mixed_case_and_subdirectory_verbatim_and_matches_rcheevos_fallbacks() {
         let dir = tempfile::tempdir().unwrap();
         let payload = vec![0xABu8; 3072];
         let exe = build_psx_exe(&payload);
 
-        // Subdirectory boot path in lowercase inside SYSTEM.CNF: must hash
-        // only the uppercase filename (`SCUS_941.63`), not the subdirectory.
-        let cnf = b"BOOT2 = cdrom0:\\IGNORED;1\nBOOT = cdrom:\\exec\\scus_941.63;1\n";
-        let sub_iso = build_synthetic_iso(Some(cnf), Some("EXEC"), "SCUS_941.63", &exe);
+        // Mixed-case BOOT filename (e.g. Gex: Enter the Gecko's `Slus_005.98`):
+        // ISO9660 lookup is case-insensitive, while MD5 hashes the exact case
+        // from SYSTEM.CNF (`Slus_005.98`, never uppercased `SLUS_005.98`).
+        let mixed_cnf = b"BOOT=cdrom:\\Slus_005.98;1\r\nTCB=4\r\nEVENT=10\r\nSTACK=801FFFF0\r\n";
+        let mixed_iso = build_synthetic_iso(Some(mixed_cnf), None, "SLUS_005.98", &exe);
+        let mixed_path = dir.path().join("mixed.iso");
+        std::fs::write(&mixed_path, &mixed_iso).unwrap();
+        let mixed_hash = hash_psx(&mixed_path).unwrap();
+        assert_eq!(mixed_hash, expected_psx_md5("Slus_005.98", &exe));
+        assert_ne!(mixed_hash, expected_psx_md5("SLUS_005.98", &exe));
+
+        // Subdirectory boot path in SYSTEM.CNF: must hash the verbatim relative
+        // path (`BIN\SLUS_001.23`), not just the trailing filename.
+        let sub_cnf = b"BOOT2 = cdrom0:\\IGNORED;1\nBOOT = cdrom:\\BIN\\SLUS_001.23;1\n";
+        let sub_iso = build_synthetic_iso(Some(sub_cnf), Some("BIN"), "SLUS_001.23", &exe);
         let sub_path = dir.path().join("subdir.iso");
         std::fs::write(&sub_path, &sub_iso).unwrap();
+        let sub_hash = hash_psx(&sub_path).unwrap();
+        assert_eq!(sub_hash, expected_psx_md5("BIN\\SLUS_001.23", &exe));
+        assert_ne!(sub_hash, expected_psx_md5("SLUS_001.23", &exe));
+
+        // Non-PS-X-EX header magic falls back to the ISO9660 file size instead
+        // of returning an error.
+        let non_magic_bytes: Vec<u8> = (0..2500u32).map(|i| ((i * 13 + 5) & 0xFF) as u8).collect();
+        let non_magic_cnf = b"BOOT = cdrom:\\CUSTOM.BIN;1\r\n";
+        let non_magic_iso =
+            build_synthetic_iso(Some(non_magic_cnf), None, "CUSTOM.BIN", &non_magic_bytes);
+        let non_magic_path = dir.path().join("nonmagic.iso");
+        std::fs::write(&non_magic_path, &non_magic_iso).unwrap();
         assert_eq!(
-            hash_psx(&sub_path).unwrap(),
-            expected_psx_md5("SCUS_941.63", &exe)
+            hash_psx(&non_magic_path).unwrap(),
+            expected_psx_md5("CUSTOM.BIN", &non_magic_bytes)
         );
 
         // Missing SYSTEM.CNF falls back to PSX.EXE in root.
@@ -1856,6 +1895,17 @@ mod tests {
         std::fs::write(&fallback_path, &fallback_iso).unwrap();
         assert_eq!(
             hash_psx(&fallback_path).unwrap(),
+            expected_psx_md5("PSX.EXE", &exe)
+        );
+
+        // SYSTEM.CNF pointing to a missing BOOT target falls back to PSX.EXE.
+        let missing_target_cnf = b"BOOT = cdrom:\\DOES_NOT.EXI;1\r\n";
+        let missing_target_iso =
+            build_synthetic_iso(Some(missing_target_cnf), None, "PSX.EXE", &exe);
+        let missing_target_path = dir.path().join("missing-target.iso");
+        std::fs::write(&missing_target_path, &missing_target_iso).unwrap();
+        assert_eq!(
+            hash_psx(&missing_target_path).unwrap(),
             expected_psx_md5("PSX.EXE", &exe)
         );
     }
