@@ -35,6 +35,7 @@ unsafe extern "C" {
         ram: *const u8,
         valid: *const usize,
         coverage: *const u8,
+        coverage_len: usize,
         console: u32,
         earned: *mut u32,
         capacity: usize,
@@ -155,8 +156,9 @@ impl Runtime {
     }
 
     pub fn frame(&mut self, ram: &[u8], valid: &[usize; 3], console: u32) -> &[u32] {
-        const GBA_SIZE: usize = 0x58000;
-        assert!(ram.len() >= GBA_SIZE + crate::COVERAGE_SIZE);
+        let ram_len = crate::ram_size(console);
+        let cov_len = crate::coverage_size(console);
+        assert!(ram.len() >= ram_len + cov_len);
         assert!(crate::supported_console(console));
         if console == 5 {
             assert!(valid[0] <= 0x8000 && valid[1] <= 0x40000 && valid[2] <= 0x10000);
@@ -166,7 +168,8 @@ impl Runtime {
                 self.ptr.as_ptr(),
                 ram.as_ptr(),
                 valid.as_ptr(),
-                ram[GBA_SIZE..].as_ptr(),
+                ram[ram_len..].as_ptr(),
+                cov_len,
                 console,
                 self.earned.as_mut_ptr(),
                 self.earned.len(),

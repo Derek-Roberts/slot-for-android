@@ -4,7 +4,9 @@ use std::sync::{mpsc, Arc};
 
 use slot_retro::{AvInfo, ButtonMask, CoreError, Link, RetroCore, Rumble};
 
-use crate::{network, wake_evaluator, Control, Frame, Service, QUEUE_SIZE, RAM_SIZE, COVERAGE_SIZE};
+use crate::{
+    coverage_size, frame_cap, network, ram_size, wake_evaluator, Control, Frame, Service,
+};
 
 static NEXT_GAME: AtomicU64 = AtomicU64::new(1);
 
@@ -26,7 +28,7 @@ pub(crate) struct Tracked {
 
 impl Tracked {
     pub fn new(core: Box<dyn RetroCore>, service: &Service, console: u32) -> Self {
-        let (recycle, recycled) = mpsc::sync_channel(QUEUE_SIZE + 1);
+        let (recycle, recycled) = mpsc::sync_channel(frame_cap(console));
         Self {
             core,
             controls: service.controls.clone(),
@@ -49,15 +51,18 @@ impl Tracked {
         if !self.enabled.load(Ordering::Acquire) {
             return;
         }
+        let ram_len = ram_size(self.console);
+        let cov_len = coverage_size(self.console);
+        let cap = frame_cap(self.console);
         let mut ram = match self.recycled.try_recv() {
             Ok(ram) => ram,
-            Err(_) if self.allocated < QUEUE_SIZE + 1 => {
+            Err(_) if self.allocated < cap => {
                 self.allocated += 1;
-                vec![0; RAM_SIZE + COVERAGE_SIZE]
+                vec![0; ram_len + cov_len]
             }
             Err(_) => return,
         };
-        let (snapshot, coverage) = ram.split_at_mut(RAM_SIZE);
+        let (snapshot, coverage) = ram.split_at_mut(ram_len);
         let valid = self.core.achievement_memory_for_console(snapshot, coverage, self.console);
         let frame = Frame {
             generation: self.generation,

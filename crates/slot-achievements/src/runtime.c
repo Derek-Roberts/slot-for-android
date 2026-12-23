@@ -18,6 +18,7 @@ typedef struct {
     const uint8_t *ram;
     const size_t *valid;
     const uint8_t *coverage;
+    size_t coverage_len;
     uint32_t console;
     uint32_t *earned;
     size_t capacity, count;
@@ -28,13 +29,10 @@ typedef struct {
 /* The runtime's event/validation callbacks have no userdata argument. */
 static _Thread_local slot_frame *current;
 
-/* Matches COVERAGE_SIZE in lib.rs: the largest mapped space (SNES). */
-#define SLOT_COVERAGE 0x40000
-
 static int valid_address(uint32_t address) {
     /* Every console but the GBA marks the bytes its core actually mapped. */
     if (current->console != 5) {
-        return address < SLOT_COVERAGE && current->coverage != NULL &&
+        return address < current->coverage_len && current->coverage != NULL &&
             current->coverage[address] != 0;
     }
     size_t start;
@@ -66,11 +64,13 @@ static void event(const rc_runtime_event_t *ev) {
 }
 
 size_t slot_ra_frame(rc_runtime_t *runtime, const uint8_t *ram, const size_t *valid,
-                     const uint8_t *coverage, uint32_t console,
+                     const uint8_t *coverage, size_t coverage_len, uint32_t console,
                      uint32_t *earned, size_t capacity, char *presence, size_t presence_size,
                      slot_indicators *indicators) {
     memset(indicators, 0, sizeof(*indicators));
-    slot_frame frame = { ram, valid, coverage, console, earned, capacity, 0, 0, indicators };
+    slot_frame frame = {
+        ram, valid, coverage, coverage_len, console, earned, capacity, 0, 0, indicators
+    };
     current = &frame;
     rc_runtime_validate_addresses(runtime, event, valid_address);
     rc_runtime_do_frame(runtime, event, peek, NULL, NULL);

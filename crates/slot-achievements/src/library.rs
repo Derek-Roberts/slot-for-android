@@ -125,6 +125,11 @@ pub(crate) fn content_hash(path: &Path) -> Result<String, String> {
         .map_err(|_| "Cannot read ROM metadata")?
         .len();
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    // PlayStation 1 disc images exceed the 64 MiB cartridge limit and hash
+    // their boot executable via ISO9660 (rcheevos rc_hash_psx).
+    if matches!(ext.as_str(), "chd" | "pbp" | "cue" | "iso" | "m3u") {
+        return crate::psx_hash::hash_psx(path);
+    }
     // A Geolith .neo: its ROM data after the 4 KiB header (rcheevos 12.4
     // rc_hash_neogeo_cart), the first 64 MiB of it for the biggest sets.
     if ext == "neo" {

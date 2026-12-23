@@ -4,6 +4,8 @@ mod badges;
 mod core;
 mod library;
 mod network;
+mod psx_decompress;
+mod psx_hash;
 mod runtime;
 mod storage;
 #[cfg(test)]
@@ -23,15 +25,40 @@ const RAM_SIZE: usize = 0x58000;
 // Address-space coverage for every console but the GBA: which bytes of
 // the snapshot a core actually mapped (GB/GBC 0x17000, SNES 0x40000).
 const COVERAGE_SIZE: usize = 0x40000;
+// PlayStation 1 main RAM is 2 MiB (0x000000..0x1FFFFF); bound its in-flight
+// frame pool to keep peak heap modest on handhelds.
+const PSX_RAM_SIZE: usize = 0x200000;
+const PSX_COVERAGE_SIZE: usize = 0x200000;
+const PSX_FRAME_CAP: usize = 8;
+
+pub(crate) fn ram_size(console: u32) -> usize {
+    if console == 12 { PSX_RAM_SIZE } else { RAM_SIZE }
+}
+
+pub(crate) fn coverage_size(console: u32) -> usize {
+    if console == 12 { PSX_COVERAGE_SIZE } else { COVERAGE_SIZE }
+}
+
+pub(crate) fn frame_cap(console: u32) -> usize {
+    if console == 12 { PSX_FRAME_CAP } else { QUEUE_SIZE + 1 }
+}
 
 /// RetroAchievements console IDs slot. evaluates: Mega Drive 1, SNES 3,
-/// GB 4, GBA 5, GBC 6, NES 7.
+/// GB 4, GBA 5, GBC 6, NES 7, PC Engine 8, Master System 11, PlayStation 12,
+/// Lynx 13, Neo Geo Pocket 14, Game Gear 15, Pokemon mini 24, Arcade 27,
+/// WonderSwan 53.
 pub fn supported_console(console: u32) -> bool {
     // Mega Drive, SNES, GB, GBA, GBC, NES, then the 3.0 systems: Master
     // System 11, Lynx 13, Neo Geo Pocket 14, Game Gear 15, Pokemon mini 24,
     // WonderSwan 53, then 3.2's: PC Engine 8, Arcade 27 (Neo Geo sets on
-    // FinalBurn Neo).
-    matches!(console, 1 | 3 | 4..=8 | 11 | 13 | 14 | 15 | 24 | 27 | 53)
+    // FinalBurn Neo), and PlayStation 12.
+    matches!(console, 1 | 3 | 4..=8 | 11 | 12 | 13 | 14 | 15 | 24 | 27 | 53)
+}
+
+/// Compute the RetroAchievements PlayStation 1 disc hash (rc_hash_psx) for
+/// `.chd`, `.pbp`, `.cue`, `.iso`, or `.m3u` files.
+pub fn hash_psx_file(path: &std::path::Path) -> Result<String, String> {
+    psx_hash::hash_psx(path)
 }
 
 /// Whether a ROM run as `rom` can play `game`'s set: the same console, or a
