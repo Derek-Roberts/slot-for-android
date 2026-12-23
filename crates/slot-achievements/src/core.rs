@@ -254,6 +254,18 @@ impl RetroCore for Tracked {
     fn achievement_memory_for_console(&self, ram: &mut [u8], cover: &mut [u8], console: u32) -> [usize; 3] {
         self.core.achievement_memory_for_console(ram, cover, console)
     }
+    fn disc_count(&self) -> usize {
+        self.core.disc_count()
+    }
+    fn disc_index(&self) -> usize {
+        self.core.disc_index()
+    }
+    fn disc_label(&self, index: usize) -> Option<String> {
+        self.core.disc_label(index)
+    }
+    fn swap_disc(&mut self, index: usize) -> Result<(), CoreError> {
+        self.core.swap_disc(index)
+    }
 }
 
 impl Drop for Tracked {

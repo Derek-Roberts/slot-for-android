@@ -231,6 +231,7 @@ open class MainActivity : Activity() {
     external fun nativeRaNetworkAvailable()
     external fun nativeRaAccountConfigured()
     external fun nativeRaPrefetchHash(hash: String, console: Int)
+    external fun nativeHashPsxFile(path: String): String?
     external fun nativeRaFlushReady(): Boolean
     external fun nativeRaStopReady(): Boolean
     external fun nativeSystemStatus(clock: String, batteryPercent: Int, charging: Boolean)

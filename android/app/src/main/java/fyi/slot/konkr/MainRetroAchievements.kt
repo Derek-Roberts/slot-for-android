@@ -23,6 +23,30 @@ internal fun MainActivity.startRaSmartCache() {
                 val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
                 if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true)
                     return@execute
+                RaSmartCache.psxHasher = { ctx, uri, filename ->
+                    val ext = filename.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+                    val romDir = java.io.File(ctx.cacheDir, "rom-cache")
+                    val digest = GameKeys.digest(uri.toString())
+                    val staged = when (ext) {
+                        "cue", "m3u" -> java.io.File(java.io.File(romDir, digest), filename.substringAfterLast('/'))
+                            .takeIf { it.isFile }
+                        "chd", "pbp", "iso" -> java.io.File(romDir, "$digest.$ext").takeIf { it.isFile }
+                        else -> null
+                    }
+                    if (staged != null) {
+                        nativeHashPsxFile(staged.absolutePath)
+                    } else if (ext == "chd" || ext == "pbp" || ext == "iso") {
+                        try {
+                            ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                                nativeHashPsxFile("/proc/self/fd/${pfd.fd}")
+                            }
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                }
                 RaSmartCache.indexAndPrefetch(applicationContext, filesDir,
                     isPlaying = { nativeIsPlaying() },
                     awaitForeground = {

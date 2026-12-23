@@ -53,6 +53,24 @@ fn hash_psx_depth(path: &Path, depth: usize) -> Result<String, String> {
             let mut reader = ChdReader::open(path)?;
             hash_cd_reader(&mut reader)
         }
+        // Seekable Android SAF file descriptors (/proc/self/fd/<fd>) carry no
+        // filename extension: sniff CHD / PBP magic bytes, else try ISO9660.
+        "" => {
+            let mut magic = [0u8; 8];
+            let mut f = File::open(path).map_err(|_| "Cannot open PlayStation disc")?;
+            let n = f.read(&mut magic).map_err(|_| "Cannot read PlayStation disc")?;
+            drop(f);
+            if n >= 8 && &magic[0..8] == b"MComprHD" {
+                let mut reader = ChdReader::open(path)?;
+                hash_cd_reader(&mut reader)
+            } else if n >= 4 && &magic[0..4] == b"\0PBP" {
+                let mut reader = PbpReader::open(path)?;
+                hash_cd_reader(&mut reader)
+            } else {
+                let mut reader = IsoReader::open(path)?;
+                hash_cd_reader(&mut reader)
+            }
+        }
         _ => Err(format!("Unsupported PlayStation disc format: .{ext}")),
     }
 }
@@ -1957,5 +1975,10 @@ mod tests {
         let path = dir.path().join("cdlz.chd");
         std::fs::write(&path, &chd).unwrap();
         assert_eq!(hash_psx(&path).unwrap(), "55ee4bd9d3e2f3bf69bdc8b17e846447");
+
+        // Extensionless path (as Android /proc/self/fd/<fd> provides) sniffs magic bytes.
+        let fd_like = dir.path().join("42");
+        std::fs::write(&fd_like, &chd).unwrap();
+        assert_eq!(hash_psx(&fd_like).unwrap(), "55ee4bd9d3e2f3bf69bdc8b17e846447");
     }
 }

@@ -68,6 +68,20 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRaPrefetchHash(
     if input.len() < 128 { input.push_back(Input::RaPrefetchHash(hash, console as u32)); }
 }
 
+/// PlayStation 1 RetroAchievements disc hash (rc_hash_psx) computed off the GL
+/// thread from a staged disc path or a seekable /proc/self/fd/<fd>.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeHashPsxFile(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, path: JString<'_>,
+) -> jstring {
+    let Ok(path) = env.get_string(&path) else { return std::ptr::null_mut() };
+    let path = path.to_string_lossy();
+    match slot_achievements::hash_psx_file(std::path::Path::new(path.as_ref())) {
+        Ok(hash) => jstring_of(&mut env, &hash),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// Wake the RA HTTP worker on Android network reconnection. Do not perform
 /// any HTTP, hashing or blocking operation on this callback thread.
 #[unsafe(no_mangle)]
