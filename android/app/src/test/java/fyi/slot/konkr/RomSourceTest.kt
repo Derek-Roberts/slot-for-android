@@ -210,4 +210,23 @@ class RomSourceTest {
         assertEquals(RomSource.MAX_NEOGEO_BYTES, RomSource.maxRomBytes("neo"))
     }
 
+    @Test fun playStationDiscsInsideZipArchivesAreRejected() {
+        val disc = ByteArray(64) { it.toByte() }
+        for (ext in listOf("chd", "pbp", "cue", "iso", "m3u")) {
+            val zip = archive("Game.$ext" to disc)
+            try {
+                RomSource.inspect(ByteArrayInputStream(zip), "Game.zip")
+                throw AssertionError("Zipped .$ext disc should have been rejected")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(
+                    "Unexpected message for .$ext: ${expected.message}",
+                    expected.message.orEmpty().contains("extracted from ZIP")
+                )
+            }
+            // Plain (uncompressed) PSX files continue to inspect normally.
+            val plain = RomSource.inspect(ByteArrayInputStream(disc), "Game.$ext")
+            assertEquals(ext, plain.extension)
+        }
+    }
+
 }

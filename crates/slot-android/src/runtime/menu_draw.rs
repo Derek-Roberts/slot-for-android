@@ -590,6 +590,62 @@ impl Engine {
         });
     }
 
+    /// GameMenu > Disc Swap's inline disc indicator ("DISC 1 / 3"), updated
+    /// only when the current disc index or count changes while paused.
+    pub(super) fn refresh_disc_swap_face(&mut self) {
+        if !matches!(self.overlay, ShelfOverlay::GameMenu { .. }) { return; }
+        let label = self.game.as_ref()
+            .and_then(|game| crate::disc_swap::disc_swap_value_text(game.disc_index(), game.disc_count()))
+            .unwrap_or_default();
+        if label == self.disc_swap_seen { return; }
+        self.disc_swap_seen = label.clone();
+        if label.is_empty() { return; }
+        let face = quick_value_face(&label, true);
+        let tex = match self.disc_swap_face {
+            Some((tex, _, _)) => { self.gpu.update_face(tex, &face); tex }
+            None => self.gpu.create_face(&face),
+        };
+        self.disc_swap_face = Some((tex, face.w, face.h));
+    }
+
+    /// Draws an inline right-aligned toggle value on a GameMenu row (such as
+    /// Disc Swap's "DISC 1 / 3"), staying inside the menu pill so it never
+    /// overlaps the side cart on wide screens.
+    fn draw_game_menu_row_value(&self, items: &[usize], at: usize, selected: usize,
+                                (tex, width, height): (slot_gfx::TexId, u32, u32),
+                                out: &mut Vec<Draw>) {
+        let Some((dy, shows)) = self.menu_row_place(at, items.len()) else { return };
+        let top = self.menu_rows_top(items.len().min(self.visible_rows()));
+        let fade = self.menu_fade(19);
+        let x1 = out_w() as f32 - self.menu_side_room(19, items).unwrap_or(PILL_RIGHT);
+        let label_w = items.get(at).and_then(|&l| self.menu_textures.get(l)).map_or(0, |t| t.1) as f32 * 0.79;
+        let is_selected = at == selected;
+        let right = x1 - 14.0;
+        let caret = self.setting_carets[0].1 as f32 + 8.0;
+        let from = 37.0 + label_w + 18.0 + caret - slot_ui::MENU_PAD as f32 * 0.79;
+        let end = right - if is_selected { 22.0 } else { 0.0 };
+        let avail = (end - from).max(1.0);
+        let mut scale = 0.79f32;
+        if width as f32 * scale > avail {
+            scale = (avail / width.max(1) as f32).min(scale);
+        }
+        let w = width as f32 * scale;
+        let h = height as f32 * scale;
+        let y = top + dy + 8.0 + (1.0 - fade) * 8.0 + height as f32 * (0.79 - scale) / 2.0;
+        let x = (end - w).max(from);
+        let alpha = fade * shows * if is_selected { 1.0 } else { menu_look::ROW_REST };
+        out.push(Draw::Tex { x, y, w, h, tex, alpha });
+        if is_selected {
+            let (left_tex, lw, lh) = self.setting_carets[0];
+            let (right_tex, rw, rh) = self.setting_carets[1];
+            let cy = self.caret_y(y, scale);
+            out.push(Draw::Tex { x: x - lw as f32 - 8.0, y: cy,
+                w: lw as f32, h: lh as f32, tex: left_tex, alpha: fade * shows });
+            out.push(Draw::Tex { x: right - rw as f32, y: cy,
+                w: rw as f32, h: rh as f32, tex: right_tex, alpha: fade * shows });
+        }
+    }
+
     /// What frames a menu page's rows: its scroll bar, its path line and
     /// title, and its keycap legend. Drawn after the rows and their values,
     /// so a long page's sliding rows pass under it.
@@ -913,9 +969,15 @@ impl Engine {
             ShelfOverlay::GameMenu { .. } if self.menu_reveal_at.is_some_and(|at| Instant::now() < at) => {}
             ShelfOverlay::GameMenu { row } => {
                 let relaunch = self.game.as_ref().is_some_and(GameSession::requires_relaunch);
-                let indices: Vec<usize> = self.game_menu_rows().iter()
+                let pause_rows = self.game_menu_rows();
+                let indices: Vec<usize> = pause_rows.iter()
                     .map(|item| pause_row_text(*item, relaunch)).collect();
-                self.draw_original_style_menu(19, &indices, row, out);
+                let disc_row = pause_rows.iter().position(|&item| item == PauseRow::DiscSwap);
+                self.draw_menu_rows(19, &indices, row, &[], out);
+                if let (Some(at), Some(face)) = (disc_row, self.disc_swap_face.filter(|_| !self.disc_swap_seen.is_empty())) {
+                    self.draw_game_menu_row_value(&indices, at, row, face, out);
+                }
+                self.draw_menu_chrome(19, indices.len(), row, false, out);
             }
             ShelfOverlay::PauseSettings { row } => {
                 self.draw_original_style_menu(26, self.pause_settings_rows(), row, out);

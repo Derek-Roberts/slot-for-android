@@ -190,14 +190,15 @@ internal object RomLibrary {
             val hiddenHere = HashSet<String>()
             val hiddenInChild = HashMap<String, HashSet<String>>()
             for (path in dir.hiddenPaths) {
-                if ('/' in path) {
-                    val head = path.substringBefore('/')
-                    val tail = path.substringAfter('/')
+                val norm = normalizeHiddenRef(path)
+                if ('/' in norm) {
+                    val head = norm.substringBefore('/')
+                    val tail = norm.substringAfter('/')
                     if (head.isNotEmpty() && tail.isNotEmpty()) {
                         hiddenInChild.getOrPut(head) { HashSet() }.add(tail)
                     }
-                } else if (path.isNotEmpty()) {
-                    hiddenHere.add(path)
+                } else if (norm.isNotEmpty()) {
+                    hiddenHere.add(norm)
                 }
             }
             if (dirCandidates.any { it.extension == "m3u" || it.extension == "cue" }) {
@@ -207,18 +208,10 @@ internal object RomLibrary {
                 val cueTexts = dirCandidates.filter { it.extension == "cue" }.map {
                     readSmallText(context, DocumentsContract.buildDocumentUriUsingTree(treeUri, it.id))
                 }
-                hiddenHere.addAll(hiddenSiblings(m3uTexts, cueTexts))
-                for (text in m3uTexts) {
-                    for (entry in parseM3uEntries(text)) {
-                        val rel = entry.trimStart('/').lowercase(Locale.ROOT)
-                        if ('/' in rel) {
-                            val head = rel.substringBefore('/')
-                            val tail = rel.substringAfter('/')
-                            if (head.isNotEmpty() && tail.isNotEmpty()) {
-                                hiddenInChild.getOrPut(head) { HashSet() }.add(tail)
-                            }
-                        }
-                    }
+                val refs = classifyHiddenRefs(m3uTexts, cueTexts)
+                hiddenHere.addAll(refs.inDir)
+                for ((head, tails) in refs.inSubdir) {
+                    hiddenInChild.getOrPut(head) { HashSet() }.addAll(tails)
                 }
             }
             for (sub in dirSubdirs) {
@@ -687,25 +680,56 @@ internal object RomLibrary {
         return result
     }
 
-    /** Lowercased basenames referenced by .m3u playlists or .cue sheets in a
-     *  directory, hidden from the shelf so multi-disc / multi-track games
-     *  appear as a single disc. */
-    internal fun hiddenSiblings(m3uTexts: Collection<String>, cueTexts: Collection<String>): Set<String> {
-        val hidden = HashSet<String>()
-        for (text in m3uTexts) {
-            for (entry in parseM3uEntries(text)) {
-                val base = entry.substringAfterLast('/').trim().lowercase(Locale.ROOT)
-                if (base.isNotEmpty()) hidden.add(base)
+    internal data class HiddenRefs(
+        val inDir: Set<String>,
+        val inSubdir: Map<String, Set<String>>,
+    )
+
+    /** Normalizes a relative .m3u / .cue path: trims whitespace, converts
+     *  backslashes to '/', strips leading '/' and redundant './' segments. */
+    internal fun normalizeHiddenRef(raw: String): String {
+        val cleaned = raw.trim().replace('\\', '/')
+        val parts = cleaned.split('/').filter { it.isNotEmpty() && it != "." }
+        return parts.joinToString("/").lowercase(Locale.ROOT)
+    }
+
+    /** Splits .m3u and .cue references into files hidden in the current
+     *  directory ([HiddenRefs.inDir]) versus child subdirectories
+     *  ([HiddenRefs.inSubdir]), never leaking a subdirectory entry's basename
+     *  into the parent directory. */
+    internal fun classifyHiddenRefs(
+        m3uTexts: Collection<String>,
+        cueTexts: Collection<String>,
+    ): HiddenRefs {
+        val inDir = HashSet<String>()
+        val inSubdir = HashMap<String, HashSet<String>>()
+        fun addRef(raw: String) {
+            val norm = normalizeHiddenRef(raw)
+            if (norm.isEmpty()) return
+            if ('/' in norm) {
+                val head = norm.substringBefore('/')
+                val tail = norm.substringAfter('/')
+                if (head.isNotEmpty() && tail.isNotEmpty()) {
+                    inSubdir.getOrPut(head) { HashSet() }.add(tail)
+                }
+            } else {
+                inDir.add(norm)
             }
+        }
+        for (text in m3uTexts) {
+            for (entry in parseM3uEntries(text)) addRef(entry)
         }
         for (text in cueTexts) {
-            for (entry in parseCueFiles(text)) {
-                val base = entry.substringAfterLast('/').trim().lowercase(Locale.ROOT)
-                if (base.isNotEmpty()) hidden.add(base)
-            }
+            for (entry in parseCueFiles(text)) addRef(entry)
         }
-        return hidden
+        return HiddenRefs(inDir, inSubdir)
     }
+
+    /** Lowercased filenames in the current directory referenced by .m3u
+     *  playlists or .cue sheets, hidden from the shelf so multi-disc /
+     *  multi-track games appear as a single disc. */
+    internal fun hiddenSiblings(m3uTexts: Collection<String>, cueTexts: Collection<String>): Set<String> =
+        classifyHiddenRefs(m3uTexts, cueTexts).inDir
 
     private fun readSmallText(context: Context, fileUri: Uri, limit: Int = MAX_PLAYLIST_BYTES): String = try {
         context.contentResolver.openInputStream(fileUri)?.use { stream ->

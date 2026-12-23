@@ -88,6 +88,7 @@ internal fun MainActivity.loadGameFromSaf(rawUri: String) {
             val noted = if (!splore && !neoGeoSet && RomSource.isContainer(name)) try {
                 zipNote.takeIf { it.isFile }?.readText()?.trim()?.takeIf {
                     it in Systems.ROM_EXTENSIONS &&
+                        Systems.platformFor(it) != Systems.PSX &&
                         File(romDir, GameKeys.digest(rawUri) + ".$it").let { cached ->
                             cached.isFile && cached.length() >= Systems.minRomBytes(it)
                         }
@@ -104,6 +105,9 @@ internal fun MainActivity.loadGameFromSaf(rawUri: String) {
                 } catch (_: RomSource.NeoGeoSet) { Systems.NEOGEO_SET }
             } else name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
             require(ext in Systems.ROM_EXTENSIONS || ext == Systems.NEOGEO_SET) { "Unsupported ROM type" }
+            require(!(RomSource.isContainer(name) && Systems.platformFor(ext) == Systems.PSX)) {
+                "PlayStation discs must be extracted from ZIP archives"
+            }
             // Saves, states and the cache by the game's portable name
             // (slot. 2.5), its files from 2.4 carried over first.
             val digest = GameKeys.digest(rawUri)
@@ -120,15 +124,17 @@ internal fun MainActivity.loadGameFromSaf(rawUri: String) {
             val isPsx = Systems.platformFor(ext) == Systems.PSX
             val isPsxMulti = ext == "cue" || ext == "m3u"
             val target: File = if (isPsxMulti) {
+                val discDir = File(dir, digest)
+                PsxDiscCache.trim(dir, discDir)
                 val staged = stagePsxMultiDisc(this@loadGameFromSaf, source, dir, digest, name)
                 RomWarmCache.launching.compareAndSet(rawUri, null)
-                val discDir = File(dir, digest)
                 RomWarmCache.played(discDir)
                 RomWarmCache.played(staged)
                 PsxDiscCache.trim(dir, discDir)
                 staged
             } else if (isPsx) {
                 val single = File(dir, "$digest.$ext")
+                PsxDiscCache.trim(dir, single)
                 val sourceSize = querySafSize(this@loadGameFromSaf, source)
                 if (!single.isFile || single.length() < Systems.minRomBytes(ext) ||
                     (sourceSize > 0L && single.length() != sourceSize)) {
@@ -461,10 +467,14 @@ internal object PsxDiscCache {
     internal const val MAX_CACHE_BYTES: Long = 4L * 1024 * 1024 * 1024
     private val SINGLE_DISC = Regex("[a-f0-9]{64}\\.(chd|pbp|iso|cue|m3u)")
     private val MULTI_DISC_DIR = Regex("[a-f0-9]{64}")
+    private val ORPHAN_TMP = Regex("[a-f0-9]{64}\\.tmp")
 
     internal fun isOpticalEntry(file: File): Boolean =
         (file.isFile && SINGLE_DISC.matches(file.name)) ||
             (file.isDirectory && MULTI_DISC_DIR.matches(file.name))
+
+    private fun isOrphanTemp(file: File): Boolean =
+        file.isFile && ORPHAN_TMP.matches(file.name)
 
     internal fun entrySize(file: File): Long {
         if (file.isFile) return file.length()
@@ -481,11 +491,19 @@ internal object PsxDiscCache {
         return total
     }
 
-    /** Evicts the least recently played PlayStation disc files/folders so the
-     *  optical cache stays within [maxBytes], never deleting [active]. */
+    /** Evicts orphaned single-file `.tmp` files (except [active]'s digest) and
+     *  the least recently played PlayStation disc files/folders so the optical
+     *  cache stays within [maxBytes], never deleting [active]. */
     internal fun trim(cacheDir: File, active: File, maxBytes: Long = MAX_CACHE_BYTES) {
-        val entries = cacheDir.listFiles()?.filter(::isOpticalEntry) ?: return
+        val children = cacheDir.listFiles() ?: return
         val activeCanonical = try { active.canonicalFile } catch (_: Exception) { active.absoluteFile }
+        val activeDigest = active.name.substringBefore('.')
+        for (entry in children) {
+            if (isOrphanTemp(entry) && entry.name.substringBefore('.') != activeDigest) {
+                entry.delete()
+            }
+        }
+        val entries = children.filter(::isOpticalEntry)
         val sorted = entries.sortedByDescending { it.lastModified() }
         var kept = entrySize(active)
         for (entry in sorted) {
@@ -498,6 +516,27 @@ internal object PsxDiscCache {
                 kept += size
             }
         }
+    }
+
+    /** Removes files inside [discDir] that are no longer referenced in [keep]
+     *  (canonical files) and deletes any empty subdirectories left behind. */
+    internal fun pruneUnreferenced(discDir: File, keep: Set<File>) {
+        if (!discDir.isDirectory) return
+        val canonicalKeep = keep.mapTo(HashSet()) {
+            try { it.canonicalFile } catch (_: Exception) { it.absoluteFile }
+        }
+        fun walk(dir: File) {
+            for (child in dir.listFiles().orEmpty()) {
+                if (child.isDirectory) {
+                    walk(child)
+                    if (child.listFiles().isNullOrEmpty()) child.delete()
+                } else {
+                    val canonical = try { child.canonicalFile } catch (_: Exception) { child.absoluteFile }
+                    if (canonical !in canonicalKeep) child.delete()
+                }
+            }
+        }
+        walk(discDir)
     }
 
     /** Resolves a relative disc/track reference against [baseDir], rejecting
@@ -644,70 +683,84 @@ private fun stagePsxMultiDisc(
 
     val queue = ArrayDeque<PendingPsxFile>()
     val visited = HashSet<String>()
+    val stagedFiles = HashSet<File>()
     val dirCache = HashMap<String, List<SafChild>>()
 
     queue.add(PendingPsxFile(entryName, source, entrySize))
     visited.add(entryName.lowercase(Locale.ROOT))
 
     var totalStaged = 0L
-    while (queue.isNotEmpty()) {
-        val item = queue.removeFirst()
-        val dest = File(discDir, item.relPath)
-        check(dest.canonicalPath.startsWith(canonicalRoot)) { "Unsafe disc path: ${item.relPath}" }
-        dest.parentFile?.mkdirs()
+    try {
+        while (queue.isNotEmpty()) {
+            val item = queue.removeFirst()
+            val dest = File(discDir, item.relPath)
+            check(dest.canonicalPath.startsWith(canonicalRoot)) { "Unsafe disc path: ${item.relPath}" }
+            dest.parentFile?.mkdirs()
 
-        val itemExt = item.relPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        val minBytes = if (itemExt == "m3u" || itemExt == "cue") 4 else 1
-        if (!dest.isFile || dest.length() < minBytes || (item.size > 0L && dest.length() != item.size)) {
-            val temp = File(dest.parentFile, ".${dest.name}.tmp")
-            try {
-                context.contentResolver.openInputStream(item.uri)?.use { input ->
-                    streamToFile(input, temp, RomSource.MAX_PSX_BYTES, minBytes)
-                } ?: error("Cannot read disc file: ${item.relPath}")
-                check(temp.renameTo(dest)) { "Cannot cache disc file: ${item.relPath}" }
-            } finally { temp.delete() }
-        }
-        totalStaged += dest.length()
-        require(totalStaged <= RomSource.MAX_PSX_BYTES) { "Multi-disc set exceeds 4 GiB" }
+            val itemExt = item.relPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val isTextDescriptor = itemExt == "m3u" || itemExt == "cue"
+            val minBytes = if (isTextDescriptor) 4 else 1
+            // Always re-copy small .m3u / .cue text files (<= 64 KiB) so
+            // in-place edits of the same byte size never run stale playlists.
+            val alwaysRefresh = isTextDescriptor &&
+                (item.size <= 0L || item.size <= RomLibrary.MAX_PLAYLIST_BYTES.toLong())
+            if (alwaysRefresh || !dest.isFile || dest.length() < minBytes ||
+                (item.size > 0L && dest.length() != item.size)) {
+                val temp = File(dest.parentFile, ".${dest.name}.tmp")
+                try {
+                    context.contentResolver.openInputStream(item.uri)?.use { input ->
+                        streamToFile(input, temp, RomSource.MAX_PSX_BYTES, minBytes)
+                    } ?: error("Cannot read disc file: ${item.relPath}")
+                    check(temp.renameTo(dest)) { "Cannot cache disc file: ${item.relPath}" }
+                } finally { temp.delete() }
+            }
+            stagedFiles.add(dest.canonicalFile)
+            totalStaged += dest.length()
+            require(totalStaged <= RomSource.MAX_PSX_BYTES) { "Multi-disc set exceeds 4 GiB" }
 
-        val refs = when (itemExt) {
-            "m3u" -> {
-                val text = dest.inputStream().use { input ->
-                    val buf = ByteArray(RomLibrary.MAX_PLAYLIST_BYTES)
-                    var n = 0
-                    while (n < buf.size) {
-                        val read = input.read(buf, n, buf.size - n)
-                        if (read <= 0) break
-                        n += read
+            val refs = when (itemExt) {
+                "m3u" -> {
+                    val text = dest.inputStream().use { input ->
+                        val buf = ByteArray(RomLibrary.MAX_PLAYLIST_BYTES)
+                        var n = 0
+                        while (n < buf.size) {
+                            val read = input.read(buf, n, buf.size - n)
+                            if (read <= 0) break
+                            n += read
+                        }
+                        String(buf, 0, n, Charsets.UTF_8)
                     }
-                    String(buf, 0, n, Charsets.UTF_8)
+                    RomLibrary.parseM3uEntries(text)
                 }
-                RomLibrary.parseM3uEntries(text)
-            }
-            "cue" -> {
-                val text = dest.inputStream().use { input ->
-                    val buf = ByteArray(RomLibrary.MAX_PLAYLIST_BYTES)
-                    var n = 0
-                    while (n < buf.size) {
-                        val read = input.read(buf, n, buf.size - n)
-                        if (read <= 0) break
-                        n += read
+                "cue" -> {
+                    val text = dest.inputStream().use { input ->
+                        val buf = ByteArray(RomLibrary.MAX_PLAYLIST_BYTES)
+                        var n = 0
+                        while (n < buf.size) {
+                            val read = input.read(buf, n, buf.size - n)
+                            if (read <= 0) break
+                            n += read
+                        }
+                        String(buf, 0, n, Charsets.UTF_8)
                     }
-                    String(buf, 0, n, Charsets.UTF_8)
+                    RomLibrary.parseCueFiles(text)
                 }
-                RomLibrary.parseCueFiles(text)
+                else -> emptyList()
             }
-            else -> emptyList()
+            val baseDir = item.relPath.substringBeforeLast('/', "")
+            for (ref in refs) {
+                val normalized = PsxDiscCache.normalizeRelativePath(baseDir, ref)
+                    ?: error("Unsafe disc reference: $ref")
+                if (!visited.add(normalized.lowercase(Locale.ROOT))) continue
+                val (childUri, childSize) = resolveSafChild(context, treeUri, parentId, normalized, dirCache)
+                    ?: error("Missing disc file: $ref")
+                queue.add(PendingPsxFile(normalized, childUri, childSize))
+            }
         }
-        val baseDir = item.relPath.substringBeforeLast('/', "")
-        for (ref in refs) {
-            val normalized = PsxDiscCache.normalizeRelativePath(baseDir, ref)
-                ?: error("Unsafe disc reference: $ref")
-            if (!visited.add(normalized.lowercase(Locale.ROOT))) continue
-            val (childUri, childSize) = resolveSafChild(context, treeUri, parentId, normalized, dirCache)
-                ?: error("Missing disc file: $ref")
-            queue.add(PendingPsxFile(normalized, childUri, childSize))
-        }
+        PsxDiscCache.pruneUnreferenced(discDir, stagedFiles)
+    } catch (error: Throwable) {
+        discDir.deleteRecursively()
+        throw error
     }
     return File(discDir, entryName)
 }

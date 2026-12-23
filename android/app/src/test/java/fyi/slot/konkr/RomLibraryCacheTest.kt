@@ -95,12 +95,12 @@ class RomLibraryCacheTest {
     }
 
     @Test fun m3uPlaylistsAndCueSheetsHideReferencedDiscsAndTracksOnly() {
-        val m3u = "\uFEFF#EXTM3U\n\n# Discs\nFinal Fantasy VII (USA) (Disc 1).chd\n" +
-            "discs\\Final Fantasy VII (USA) (Disc 2).cue\n"
+        val m3u = "\uFEFF#EXTM3U\n\n# Discs\n./Final Fantasy VII (USA) (Disc 1).chd\n" +
+            "./discs\\Final Fantasy VII (USA) (Disc 2).cue\n"
         assertEquals(
             listOf(
-                "Final Fantasy VII (USA) (Disc 1).chd",
-                "discs/Final Fantasy VII (USA) (Disc 2).cue",
+                "./Final Fantasy VII (USA) (Disc 1).chd",
+                "./discs/Final Fantasy VII (USA) (Disc 2).cue",
             ),
             RomLibrary.parseM3uEntries(m3u)
         )
@@ -112,27 +112,45 @@ class RomLibraryCacheTest {
             file Castlevania_Track2.img BINARY
               TRACK 02 AUDIO
                 INDEX 01 00:00:00
+            FILE "./tracks/Bonus Track.iso" BINARY
+              TRACK 03 MODE1/2048
+                INDEX 01 00:00:00
         """.trimIndent()
         assertEquals(
-            listOf("Castlevania (USA) (Track 1).bin", "Castlevania_Track2.img"),
+            listOf("Castlevania (USA) (Track 1).bin", "Castlevania_Track2.img", "./tracks/Bonus Track.iso"),
             RomLibrary.parseCueFiles(cue)
         )
-        val hidden = RomLibrary.hiddenSiblings(listOf(m3u), listOf(cue))
-        assertTrue("final fantasy vii (usa) (disc 1).chd" in hidden)
-        assertTrue("final fantasy vii (usa) (disc 2).cue" in hidden)
-        assertTrue("castlevania (usa) (track 1).bin" in hidden)
-        assertTrue("castlevania_track2.img" in hidden)
+        val refs = RomLibrary.classifyHiddenRefs(listOf(m3u), listOf(cue))
+        assertTrue("final fantasy vii (usa) (disc 1).chd" in refs.inDir)
+        assertTrue("castlevania (usa) (track 1).bin" in refs.inDir)
+        assertTrue("castlevania_track2.img" in refs.inDir)
+        // Subdirectory entries route into inSubdir (with ./ stripped) and
+        // never leak their basenames into the parent directory.
+        assertFalse("final fantasy vii (usa) (disc 2).cue" in refs.inDir)
+        assertFalse("bonus track.iso" in refs.inDir)
+        assertEquals(
+            setOf("final fantasy vii (usa) (disc 2).cue"),
+            refs.inSubdir["discs"]
+        )
+        assertEquals(
+            setOf("bonus track.iso"),
+            refs.inSubdir["tracks"]
+        )
+        assertEquals(refs.inDir, RomLibrary.hiddenSiblings(listOf(m3u), listOf(cue)))
+        // Multi-level nested relative paths preserve tail segments.
+        assertEquals("a/b/c.bin", RomLibrary.normalizeHiddenRef("./a/./b\\c.bin"))
         // Mega Drive .bin files not referenced by any .cue stay visible.
-        assertFalse("sonic the hedgehog (usa).bin" in hidden)
+        assertFalse("sonic the hedgehog (usa).bin" in refs.inDir)
     }
 
-    @Test fun opticalCacheEvictsOldestUnplayedDiscsAndNeverDeletesActiveOrCarts() {
+    @Test fun opticalCacheEvictsOldestUnplayedDiscsAndOrphanTempsAndPrunesStaleFiles() {
         val root = Files.createTempDirectory("psx-cache-test").toFile()
         try {
             val d1 = "1".repeat(64)
             val d2 = "2".repeat(64)
             val d3 = "3".repeat(64)
             val d4 = "4".repeat(64)
+            val d5 = "5".repeat(64)
             val oldest = File(root, "$d1.chd").apply { writeBytes(ByteArray(400)); setLastModified(1_000L) }
             val olderDir = File(root, d2).apply {
                 mkdirs()
@@ -142,15 +160,33 @@ class RomLibraryCacheTest {
             }
             val recent = File(root, "$d3.pbp").apply { writeBytes(ByteArray(400)); setLastModified(3_000L) }
             val active = File(root, "$d4.iso").apply { writeBytes(ByteArray(500)); setLastModified(4_000L) }
+            val activeTmp = File(root, "$d4.tmp").apply { writeBytes(ByteArray(50)) }
+            val orphanTmp = File(root, "$d5.tmp").apply { writeBytes(ByteArray(50)) }
+            val warmTmp = File(root, "$d5.warm.tmp").apply { writeBytes(ByteArray(50)) }
             val cart = File(root, "${"a".repeat(64)}.gba").apply { writeBytes(ByteArray(900)); setLastModified(500L) }
 
             PsxDiscCache.trim(root, active, maxBytes = 1_000L)
 
             assertTrue("active disc must stay", active.isFile)
+            assertTrue("active digest tmp must stay", activeTmp.isFile)
+            assertFalse("orphaned launch tmp evicted", orphanTmp.exists())
+            assertTrue("RomWarmCache warm.tmp untouched", warmTmp.isFile)
             assertTrue("most recent unplayed disc fits budget", recent.isFile)
             assertFalse("oldest disc folder evicted", olderDir.exists())
             assertFalse("oldest single disc evicted", oldest.exists())
             assertTrue("non-PSX cartridge file untouched", cart.isFile)
+
+            // Prune unreferenced files and empty subdirectories inside a staged set.
+            val stagedDir = File(root, d5).apply { mkdirs() }
+            val keptM3u = File(stagedDir, "Game.m3u").apply { writeText("Disc 1.chd\n") }
+            val keptDisc = File(stagedDir, "Disc 1.chd").apply { writeBytes(ByteArray(16)) }
+            val staleSub = File(stagedDir, "removed").apply { mkdirs() }
+            val staleDisc = File(staleSub, "Disc 2.chd").apply { writeBytes(ByteArray(16)) }
+            PsxDiscCache.pruneUnreferenced(stagedDir, setOf(keptM3u, keptDisc))
+            assertTrue(keptM3u.isFile)
+            assertTrue(keptDisc.isFile)
+            assertFalse("stale unreferenced disc pruned", staleDisc.exists())
+            assertFalse("empty stale subdir pruned", staleSub.exists())
 
             assertEquals("Disc 1.chd", PsxDiscCache.normalizeRelativePath("", "./Disc 1.chd"))
             assertEquals("sub/Track 01.bin", PsxDiscCache.normalizeRelativePath("sub", "Track 01.bin"))

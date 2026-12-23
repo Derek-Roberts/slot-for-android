@@ -102,6 +102,11 @@ internal object RomSource {
                 if ((romExt !in supported || romExt in CHIP_FILE_EXTENSIONS) &&
                     neoGeoChip(entry.name)) throw NeoGeoSet()
                 if (romExt !in supported || !Systems.acceptsName(entry.name)) continue
+                // PlayStation 1 optical discs cannot run from inside a .zip
+                // container (multi-track/multi-disc sets must be extracted).
+                require(Systems.platformFor(romExt) != Systems.PSX) {
+                    "PlayStation discs must be extracted from ZIP archives"
+                }
                 require(entry.size == -1L || entry.size in Systems.minRomBytes(romExt).toLong()..maxRomBytes(romExt)) {
                     "ZIP ROM exceeds safe size limits"
                 }

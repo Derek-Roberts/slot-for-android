@@ -434,7 +434,8 @@ struct CueReader(RawTrackReader);
 impl CueReader {
     fn open(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read(path).map_err(|_| "Cannot read .cue sheet")?;
-        let text = String::from_utf8_lossy(&raw);
+        let text_owned = String::from_utf8_lossy(&raw);
+        let text = text_owned.strip_prefix('\u{feff}').unwrap_or(&text_owned);
         let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
 
         let mut current_file: Option<PathBuf> = None;
@@ -446,20 +447,18 @@ impl CueReader {
             if trimmed.is_empty() {
                 continue;
             }
-            let upper = trimmed.to_ascii_uppercase();
-            if upper.starts_with("FILE ") {
+            if let Some(rest) = cue_keyword(trimmed, "FILE") {
                 if in_selected_track {
                     break;
                 }
-                if let Some(name) = parse_cue_file_name(trimmed) {
+                if let Some(name) = parse_cue_file_name(rest) {
                     current_file = Some(resolve_relative_path(base_dir, &name));
                 }
-            } else if upper.starts_with("TRACK ") {
+            } else if let Some(rest) = cue_keyword(trimmed, "TRACK") {
                 if in_selected_track {
                     break;
                 }
-                let mut parts = trimmed.split_whitespace();
-                let _kw = parts.next();
+                let mut parts = rest.split_whitespace();
                 let _num = parts.next();
                 let Some(mode) = parts.next() else {
                     continue;
@@ -470,18 +469,19 @@ impl CueReader {
                         in_selected_track = true;
                     }
                 }
-            } else if in_selected_track && upper.starts_with("INDEX ") {
-                let mut parts = trimmed.split_whitespace();
-                let _kw = parts.next();
-                let Some(idx_num) = parts.next() else {
-                    continue;
-                };
-                let Some(msf) = parts.next() else {
-                    continue;
-                };
-                if idx_num == "01" || idx_num == "1" {
-                    if let (Some(sel), Some(sectors)) = (selected.as_mut(), parse_msf(msf)) {
-                        sel.3 = sectors;
+            } else if in_selected_track {
+                if let Some(rest) = cue_keyword(trimmed, "INDEX") {
+                    let mut parts = rest.split_whitespace();
+                    let Some(idx_num) = parts.next() else {
+                        continue;
+                    };
+                    let Some(msf) = parts.next() else {
+                        continue;
+                    };
+                    if idx_num == "01" || idx_num == "1" {
+                        if let (Some(sel), Some(sectors)) = (selected.as_mut(), parse_msf(msf)) {
+                            sel.3 = sectors;
+                        }
                     }
                 }
             }
@@ -506,8 +506,19 @@ impl SectorReader for CueReader {
     }
 }
 
-fn parse_cue_file_name(line: &str) -> Option<String> {
-    let rest = line[4..].trim_start();
+fn cue_keyword<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
+    let bytes = line.as_bytes();
+    if bytes.len() <= kw.len() || !bytes[..kw.len()].eq_ignore_ascii_case(kw.as_bytes()) {
+        return None;
+    }
+    let rest = &line[kw.len()..];
+    rest.chars()
+        .next()
+        .filter(char::is_ascii_whitespace)
+        .map(|_| rest.trim_start())
+}
+
+fn parse_cue_file_name(rest: &str) -> Option<String> {
     if let Some(after_quote) = rest.strip_prefix('"') {
         let end = after_quote.find('"')?;
         Some(after_quote[..end].to_string())
@@ -2030,5 +2041,31 @@ pub(crate) mod tests {
         let fd_like = dir.path().join("42");
         std::fs::write(&fd_like, &chd).unwrap();
         assert_eq!(hash_psx(&fd_like).unwrap(), "55ee4bd9d3e2f3bf69bdc8b17e846447");
+    }
+
+    #[test]
+    fn psx_hash_reads_bom_and_tab_indented_cue_sheets() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = build_psx_exe(&vec![0x77u8; 4096]);
+        let cnf = b"BOOT = cdrom:\\SLUS_012.34;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFFF0\r\n";
+        let iso = build_synthetic_iso(Some(cnf), None, "SLUS_012.34", &exe);
+        let raw = iso_to_mode2_2352(&iso);
+        let want = expected_psx_md5("SLUS_012.34", &exe);
+
+        std::fs::write(dir.path().join("Disc 1.bin"), &raw).unwrap();
+
+        // UTF-8 BOM on line 0 + tabs after FILE, TRACK, and INDEX.
+        let cue_bom_tabs = "\u{feff}FILE\t\"Disc 1.bin\"\tBINARY\r\n\tTRACK\t01\tMODE2/2352\r\n\t\tINDEX\t01\t00:00:00\r\n";
+        let cue_path = dir.path().join("Disc 1.cue");
+        std::fs::write(&cue_path, cue_bom_tabs.as_bytes()).unwrap();
+        assert_eq!(hash_psx(&cue_path).unwrap(), want);
+
+        // Unquoted filename with tab separator + lowercase keywords.
+        std::fs::write(dir.path().join("disc1.bin"), &raw).unwrap();
+        let cue_unquoted =
+            "\u{feff}file\tdisc1.bin\tBINARY\n\ttrack\t01\tmode2/2352\n\t\tindex\t01\t00:00:00\n";
+        let cue_unquoted_path = dir.path().join("disc1.cue");
+        std::fs::write(&cue_unquoted_path, cue_unquoted.as_bytes()).unwrap();
+        assert_eq!(hash_psx(&cue_unquoted_path).unwrap(), want);
     }
 }

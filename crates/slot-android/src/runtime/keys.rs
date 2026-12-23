@@ -380,8 +380,7 @@ impl Engine {
                         Some(PauseRow::DiscSwap) if !linked && !relaunch => {
                             if let Some(game) = self.game.as_mut() {
                                 let count = game.disc_count();
-                                if count > 1 {
-                                    let next = (game.disc_index() + 1) % count;
+                                if let Some(next) = crate::disc_swap::next_disc_index(game.disc_index(), count, true) {
                                     match game.swap_disc(next) {
                                         Ok(()) => {
                                             let msg = match game.disc_label(next) {
@@ -420,9 +419,7 @@ impl Engine {
                     {
                         if let Some(game) = self.game.as_mut() {
                             let count = game.disc_count();
-                            if count > 1 {
-                                let cur = game.disc_index();
-                                let next = if code == 21 { (cur + count - 1) % count } else { (cur + 1) % count };
+                            if let Some(next) = crate::disc_swap::next_disc_index(game.disc_index(), count, code != 21) {
                                 match game.swap_disc(next) {
                                     Ok(()) => {
                                         let msg = match game.disc_label(next) {

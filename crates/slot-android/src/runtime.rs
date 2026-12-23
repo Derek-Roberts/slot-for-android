@@ -2236,6 +2236,10 @@ struct Engine {
     /// it isn't slot. (ANDROID_HOME_NAME), and the name it was made of.
     android_home_face: Option<(slot_gfx::TexId, u32, u32)>,
     android_home_seen: String,
+    /// GameMenu > Disc Swap: inline disc indicator ("DISC 1 / 3"), cached
+    /// and refreshed only while the game menu is open.
+    disc_swap_face: Option<(slot_gfx::TexId, u32, u32)>,
+    disc_swap_seen: String,
     /// Its legend: A Set as Home, A Change (slot. is the Home app).
     android_home_hints: [(slot_gfx::TexId, u32); 2],
     /// The player's shader given to the screen (its name in lower case,
@@ -2998,6 +3002,7 @@ impl Engine {
 
         self.step_android_screen(dt);
         self.refresh_android_home_face();
+        self.refresh_disc_swap_face();
         // Upstream CRT: 160ms extinction, 350ms black hold, 450ms ejection.
         // Do not move the cart during screen power-off or the blank hold.
         if self.exiting_screen || self.eject_hold_remaining > 0.0 {

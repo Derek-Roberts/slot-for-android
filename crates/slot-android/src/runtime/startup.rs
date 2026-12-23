@@ -696,6 +696,8 @@ impl Engine {
             custom_shader_faces: std::collections::HashMap::new(),
             android_home_face: None,
             android_home_seen: String::new(),
+            disc_swap_face: None,
+            disc_swap_seen: String::new(),
             android_home_hints,
             custom_shader_on: None,
             custom_shader_trying: false,

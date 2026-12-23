@@ -109,6 +109,7 @@ mod retroarch_state;
 // Reuse the upstream 20 MiB XOR/LZ4 rewind ring without forking its algorithm.
 mod rewind;
 mod core_selection;
+mod disc_swap;
 // PICO-8: the player's own engine, Splore, and the saves both cores share.
 mod pico8;
 // GB/GBC chip swap between mGBA and Gambatte: palettes and battery carry.
