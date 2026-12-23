@@ -1,0 +1,138 @@
+name: ARM64 Debug APK (Open-Source Cores + SwanStation)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arm64-debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK packages
+        run: |
+          MANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -1)"
+          if [ -z "$MANAGER" ]; then echo "Android sdkmanager not installed" >&2; exit 1; fi
+          for attempt in 1 2 3 4; do
+            if "$MANAGER" --sdk_root="$ANDROID_SDK_ROOT" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" \
+              && test -s "$ANDROID_SDK_ROOT/ndk/27.2.12479018/source.properties"; then
+              echo "Verified Android NDK r27c installed (attempt $attempt)"
+              break
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "::error::Android NDK 27.2 download failed after four attempts"
+              exit 1
+            fi
+            echo "::warning::Transient SDK/NDK download error, retry $attempt of 4"
+            sleep $((attempt * 5))
+          done
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.96'
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: arm64-debug-apk
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.7'
+      - name: Export Slot keycap graphics for Android Apps
+        run: |
+          cargo run --locked -p slot-ui --example export_apps_legend -- android/app/src/main/assets/apps_controls
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct
+          for name in ('move', 'open', 'back'):
+              data = (Path('android/app/src/main/assets/apps_controls') / f'{name}.png').read_bytes()
+              assert data[:8] == bytes((137, 80, 78, 71, 13, 10, 26, 10))
+              width, height = struct.unpack('>II', data[16:24])
+              assert width > 45 and height == 72, (name, width, height)
+              print(f'Verified Slot legend {name}: {width}x{height}')
+          PY
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Cores built before
+        id: cores
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/jniLibs/arm64-v8a/*_libretro.so
+            android/app/src/main/assets/core-build-*.json
+            android/app/src/main/assets/licenses
+          key: debug-cores-v1-${{ hashFiles('scripts/build-mgba-android.sh', 'scripts/build-gpsp-android.sh', 'scripts/build-gambatte-android.sh', 'scripts/build-home-core-android.sh', 'scripts/build-pico8-core-android.sh', 'scripts/build-swanstation-android.sh', 'scripts/patch-*.py', 'cores/**') }}
+      - name: Validate core patch scripts
+        if: steps.cores.outputs.cache-hit != 'true'
+        run: python3 -m py_compile scripts/patch-mgba-speculative-audio.py scripts/patch-gpsp-speculative-audio.py scripts/patch-mgba-active-sram.py scripts/patch-mgba-sun.py scripts/patch-mgba-twb64.py scripts/patch-mgba-gb-direct-cable.py scripts/patch-mgba-link-peer-bios.py scripts/patch-gpsp-backend-diagnostic.py
+      - name: Build mGBA arm64 libretro core
+        if: steps.cores.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          bash scripts/build-mgba-android.sh
+      - name: Build gpSP arm64 libretro core
+        if: steps.cores.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          bash scripts/build-gpsp-android.sh
+      - name: Build Gambatte arm64 libretro core
+        if: steps.cores.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          bash scripts/build-gambatte-android.sh
+      - name: Build home console arm64 libretro cores
+        if: steps.cores.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          for core in fceumm nestopia snes9x bsnes genesis_plus_gx picodrive gearsystem mednafen_ngp race mednafen_wswan handy mednafen_lynx pokemini fake08 fbneo geolith mednafen_pce_fast mednafen_pce; do
+            bash scripts/build-home-core-android.sh "$core"
+          done
+      - name: Build PICO-8 arm64 libretro core
+        if: steps.cores.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          bash scripts/build-pico8-core-android.sh
+      - name: Build SwanStation arm64 libretro core
+        if: steps.cores.outputs.cache-hit != 'true'
+        run: |
+          missing=()
+          command -v cmake >/dev/null 2>&1 || missing+=(cmake)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja-build)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            bash .github/scripts/apt-install.sh "${missing[@]}"
+          fi
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          bash scripts/build-swanstation-android.sh
+      - name: Assemble ARM64 debug APK
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          bash scripts/build-android.sh
+      - name: Verify ARM64 debug APK
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify "$APK"
+          for core in slot_android mgba_libretro gpsp_libretro gambatte_libretro fceumm_libretro nestopia_libretro snes9x_libretro bsnes_libretro genesis_plus_gx_libretro picodrive_libretro gearsystem_libretro mednafen_ngp_libretro race_libretro mednafen_wswan_libretro handy_libretro mednafen_lynx_libretro pokemini_libretro fake08_libretro pico8_libretro fbneo_libretro geolith_libretro mednafen_pce_fast_libretro mednafen_pce_libretro swanstation_libretro; do
+            unzip -Z -1 "$APK" | grep -Fx "lib/arm64-v8a/lib${core}.so"
+          done
+          if unzip -Z -1 "$APK" | grep -Eq '^lib/(x86_64|x86|armeabi-v7a)/'; then
+            echo "::error::Non-ARM64 ABI included in debug APK"; exit 1
+          fi
+          sha256sum "$APK"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: slot-psx-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
