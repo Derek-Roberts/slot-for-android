@@ -2202,9 +2202,10 @@ struct Engine {
     /// The console bars in the three bar themes, made once like slot.'s own.
     home_slot_themes: [[(slot_gfx::TexId, slot_gfx::TexId); slot_ui::bitmaps::CONSOLE_SLOTS];
         slot_ui::bitmaps::BAR_THEMES],
-    /// The other bar themes' console bars, uploaded after the first frames
-    /// (or at once when the theme changes): their texture and picture.
+    /// The other bar themes' console bars, decoded off-thread and uploaded
+    /// after the first frames (or at once when the theme changes).
     pending_bars: Vec<(slot_gfx::TexId, StartPicture)>,
+    pending_bars_rx: Option<std::sync::mpsc::Receiver<(slot_gfx::TexId, StartPicture)>>,
     /// Whether the footer's clock and percent textures are inked black.
     footer_inked_dark: bool,
     /// What closes those slots' holes (none for the Famicom's open slot).

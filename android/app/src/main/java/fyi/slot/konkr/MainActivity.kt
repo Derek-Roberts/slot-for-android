@@ -1016,6 +1016,8 @@ open class MainActivity : Activity() {
         cartSounds = CartSounds(this)
         val renderer = object : GLSurfaceView.Renderer {
             var ready = false
+            private var everRestored = false
+            private var deferFirstFrameRestore = false
             private val graphicsRecovery = SlotGraphicsRecovery()
             private var surfaceWidth = 0
             private var surfaceHeight = 0
@@ -1027,6 +1029,7 @@ open class MainActivity : Activity() {
                     }
                 }
                 if (restored) {
+                    everRestored = true
                     if (surfaceWidth > 0 && surfaceHeight > 0)
                         nativeSurfaceChanged(surfaceWidth, surfaceHeight)
                     nativePresentationResume()
@@ -1076,15 +1079,30 @@ open class MainActivity : Activity() {
                 resetTiming()
                 nativeEglPresentationReset()
                 graphicsRecovery.reset()
-                ready = restoreGraphics()
+                ready = false
+                if (!everRestored) {
+                    // Let frame 1 clear under startupSplash so GLSurfaceView
+                    // finishes drawing and Android marks the window VISIBLE
+                    // and focusable immediately, then restore graphics on frame 2.
+                    deferFirstFrameRestore = true
+                } else {
+                    deferFirstFrameRestore = false
+                    ready = restoreGraphics()
+                }
                 glPacingCorrelation.reset()
             }
             override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
                 surfaceWidth = width
                 surfaceHeight = height
-                nativeSurfaceChanged(width, height)
+                if (ready) nativeSurfaceChanged(width, height)
             }
             override fun onDrawFrame(gl: GL10?) {
+                if (deferFirstFrameRestore) {
+                    deferFirstFrameRestore = false
+                    GLES20.glClearColor(11f / 255f, 14f / 255f, 17f / 255f, 1f)
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                    return
+                }
                 if (!ready) ready = restoreGraphics()
                 val a12StartedNs = SystemClock.elapsedRealtimeNanos()
                 // Beta8 observer: age of last Choreographer timestamp

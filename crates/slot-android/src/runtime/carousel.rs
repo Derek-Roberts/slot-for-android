@@ -82,7 +82,7 @@ impl Engine {
 
     pub(super) fn prepare_visible(&mut self) {
         // The other themes' bars, four a frame once the shelf is up.
-        if !self.pending_bars.is_empty() && self.born.elapsed() >= Duration::from_millis(300) {
+        if self.has_pending_bars() && self.born.elapsed() >= Duration::from_millis(300) {
             self.upload_pending_bars(4);
         }
         // During scrolling cap uploads to one per frame and never work on
