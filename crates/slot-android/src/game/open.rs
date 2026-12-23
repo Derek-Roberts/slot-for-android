@@ -15,14 +15,13 @@ pub(crate) fn psx_bios_present(bios: &Path) -> bool {
 /// Core options applied to SwanStation before `retro_load_game` (Software GPU
 /// for RetroAchievements and CRT shaders, Libretro Memory Card 1 for .srm
 /// saves, DualShock with digital D-pad + rumble, ARM64 recompiler).
-pub(crate) const SWANSTATION_OPTIONS: [(&str, &str); 10] = [
+pub(crate) const SWANSTATION_OPTIONS: [(&str, &str); 9] = [
     ("swanstation_GPU_Renderer", "Software"),
     ("swanstation_GPU_ResolutionScale", "1"),
     ("swanstation_GPU_TrueColor", "false"),
     ("swanstation_MemoryCards_Card1Type", "Libretro"),
     ("swanstation_MemoryCards_Card2Type", "None"),
-    ("swanstation_Controller1_Type", "AnalogController"),
-    ("swanstation_Controller1_ForceAnalogOnReset", "false"),
+    ("swanstation_Controller1_ForceAnalog", "false"),
     ("swanstation_Controller1_AnalogDPadInDigitalMode", "true"),
     ("swanstation_Controller1_VibrationBias", "8"),
     ("swanstation_CPU_ExecutionMode", "Recompiler"),
@@ -1098,13 +1097,15 @@ mod psx_open_tests {
     #[test]
     fn swanstation_options_use_software_gpu_libretro_memcard_and_dualshock_rumble() {
         let opt = |key: &str| SWANSTATION_OPTIONS.iter().find(|&&(k, _)| k == key).map(|&(_, v)| v);
+        assert_eq!(SWANSTATION_OPTIONS.len(), 9);
         assert_eq!(opt("swanstation_GPU_Renderer"), Some("Software"));
         assert_eq!(opt("swanstation_GPU_ResolutionScale"), Some("1"));
         assert_eq!(opt("swanstation_GPU_TrueColor"), Some("false"));
         assert_eq!(opt("swanstation_MemoryCards_Card1Type"), Some("Libretro"));
         assert_eq!(opt("swanstation_MemoryCards_Card2Type"), Some("None"));
-        assert_eq!(opt("swanstation_Controller1_Type"), Some("AnalogController"));
-        assert_eq!(opt("swanstation_Controller1_ForceAnalogOnReset"), Some("false"));
+        assert_eq!(opt("swanstation_Controller1_Type"), None);
+        assert_eq!(opt("swanstation_Controller1_ForceAnalogOnReset"), None);
+        assert_eq!(opt("swanstation_Controller1_ForceAnalog"), Some("false"));
         assert_eq!(opt("swanstation_Controller1_AnalogDPadInDigitalMode"), Some("true"));
         assert_eq!(opt("swanstation_Controller1_VibrationBias"), Some("8"));
         assert_eq!(opt("swanstation_CPU_ExecutionMode"), Some("Recompiler"));

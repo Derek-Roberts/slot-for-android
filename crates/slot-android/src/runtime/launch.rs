@@ -97,7 +97,15 @@ impl Engine {
                         recents_started.elapsed().as_millis()));
                 }
                 Err(error) => {
-                    set_error_message(&format!("Couldn't start {}.", core.text()), &error);
+                    let message = launch_error_message(core, &error);
+                    if message == error {
+                        crate::game::log_launch_timing(&format!(
+                            "Couldn't start {}: {error}", core.text()
+                        ));
+                        set_message(message);
+                    } else {
+                        set_error_message(&message, &error);
+                    }
                     self.inserted = false;
                     self.requested_uri = None;
                 }
@@ -129,5 +137,43 @@ impl Engine {
         clear_rumble();
         self.overlay = ShelfOverlay::None;
         self.open_polaroids();
+    }
+}
+
+/// Player-facing error when a core fails to open. Missing-BIOS errors from
+/// `GameSession::open` are already written for the player and shown verbatim;
+/// other technical causes stay in logcat behind "Couldn't start <core>.".
+fn launch_error_message(core: Core, error: &str) -> String {
+    if error.starts_with("PlayStation needs ") || error.starts_with("Neo Geo needs ") {
+        error.to_owned()
+    } else {
+        format!("Couldn't start {}.", core.text())
+    }
+}
+
+#[cfg(test)]
+mod launch_error_tests {
+    use super::*;
+
+    #[test]
+    fn missing_bios_errors_are_shown_verbatim_to_the_player() {
+        let psx = "PlayStation needs a BIOS file (scph5501.bin, scph5500.bin, scph5502.bin, scph1001.bin, or psxonpsp660.bin) in the BIOS folder";
+        assert_eq!(launch_error_message(Core::SwanStation, psx), psx);
+
+        let neogeo = "Neo Geo needs neogeo.zip (BIOS folder or next to the games)";
+        assert_eq!(launch_error_message(Core::FbNeo, neogeo), neogeo);
+        assert_eq!(launch_error_message(Core::Geolith, neogeo), neogeo);
+    }
+
+    #[test]
+    fn technical_core_open_failures_keep_the_short_core_message() {
+        assert_eq!(
+            launch_error_message(Core::SwanStation, "dlopen failed: missing symbol"),
+            "Couldn't start SwanStation."
+        );
+        assert_eq!(
+            launch_error_message(Core::Mgba, "ROM cache or mGBA core missing"),
+            "Couldn't start mGBA."
+        );
     }
 }

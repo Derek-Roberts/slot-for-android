@@ -165,11 +165,84 @@ internal object BiosLibrary {
     internal fun canRemove(owned: String?, current: String?, listed: Boolean): Boolean =
         !listed && owned != null && owned == current
 
+    /** One child entry returned by a BIOS folder listing (SAF or unit tests). */
+    internal data class Entry(
+        val id: String,
+        val name: String,
+        val isDir: Boolean,
+        val size: Long? = null,
+    )
+
+    internal data class ScanResult(
+        val found: LinkedHashMap<String, ByteArray>,
+        val listed: HashSet<String>,
+    )
+
+    /** Platforms with recognized BIOS whose system folder aliases include [subdir]. */
+    internal fun platformsForSubdir(subdir: String): Set<String> =
+        ROMM_AUTO_PLATFORMS.filterTo(linkedSetOf()) { platform ->
+            Systems.row(platform)?.folders?.any { it.equals(subdir, ignoreCase = true) } == true
+        }
+
+    private fun subdirPriority(subdir: String, platforms: Set<String>): Int =
+        platforms.minOfOrNull { platform ->
+            Systems.row(platform)?.folders?.indexOfFirst { it.equals(subdir, ignoreCase = true) }
+                ?.takeIf { it >= 0 } ?: Int.MAX_VALUE
+        } ?: Int.MAX_VALUE
+
+    /** Scans top-level files first (strict precedence) and then 1 level of
+     *  system-matched subdirectories (e.g. `psx/scph5501.bin`). */
+    internal fun collectBios(
+        rootEntries: List<Entry>,
+        listDir: (id: String) -> List<Entry>?,
+        readBounded: (id: String, maxBytes: Int, name: String) -> ByteArray,
+    ): ScanResult {
+        val found = linkedMapOf<String, ByteArray>()
+        val listed = hashSetOf<String>()
+        val subdirs = mutableListOf<Triple<Entry, Set<String>, Int>>()
+
+        for (entry in rootEntries) {
+            if (entry.isDir) {
+                val platforms = platformsForSubdir(entry.name)
+                if (platforms.isNotEmpty()) {
+                    subdirs.add(Triple(entry, platforms, subdirPriority(entry.name, platforms)))
+                }
+                continue
+            }
+            val kind = kindOf(entry.name) ?: continue
+            val name = kind.name
+            listed.add(name)
+            val expected = kind.max
+            if (entry.size != null && entry.size > expected.toLong()) continue
+            val bytes = readBounded(entry.id, expected, name)
+            if (bytes.size > expected || !kind.valid(bytes)) continue
+            found[name] = bytes
+        }
+
+        subdirs.sortWith(compareBy<Triple<Entry, Set<String>, Int>> { it.third }
+            .thenBy { it.first.name.lowercase(java.util.Locale.ROOT) })
+        for ((dir, platforms, _) in subdirs) {
+            val children = listDir(dir.id) ?: continue
+            for (entry in children) {
+                if (entry.isDir) continue
+                val kind = kindOf(entry.name) ?: continue
+                if (kind.platform !in platforms) continue
+                val name = kind.name
+                listed.add(name)
+                if (name in found) continue
+                val expected = kind.max
+                if (entry.size != null && entry.size > expected.toLong()) continue
+                val bytes = readBounded(entry.id, expected, name)
+                if (bytes.size > expected || !kind.valid(bytes)) continue
+                found[name] = bytes
+            }
+        }
+        return ScanResult(found, listed)
+    }
+
     @Synchronized
     fun importFrom(context: Context, folder: Uri, allowEmpty: Boolean = false): List<String> {
         val resolver = context.contentResolver
-        val found = linkedMapOf<String, ByteArray>()
-        val listed = hashSetOf<String>()
         check(SlotFolder.volumeMounted(context, SlotFolder.volumeOf(folder))) { "BIOS volume unavailable" }
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -183,43 +256,42 @@ internal object BiosLibrary {
         val rootReadable = resolver.query(root, arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE),
             null, null, null)?.use { it.moveToFirst() && it.getString(0) == DocumentsContract.Document.MIME_TYPE_DIR } == true
         check(rootReadable) { "Cannot read selected BIOS folder" }
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, rootId)
-        resolver.query(children, columns, null, null, null)?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(columns[0])
-            val nameCol = cursor.getColumnIndexOrThrow(columns[1])
-            val mimeCol = cursor.getColumnIndexOrThrow(columns[2])
-            val sizeCol = cursor.getColumnIndexOrThrow(columns[3])
-            while (cursor.moveToNext()) {
-                if (cursor.getString(mimeCol) ==
-                    DocumentsContract.Document.MIME_TYPE_DIR) continue
-                val kind = kindOf(cursor.getString(nameCol) ?: continue) ?: continue
-                val name = kind.name
-                listed.add(name)
-                val expected = kind.max
-                if (cursor.isNull(sizeCol).not() &&
-                    cursor.getLong(sizeCol) > expected.toLong()) {
-                    continue
-                }
-                val uri = DocumentsContract.buildDocumentUriUsingTree(
-                    folder, cursor.getString(idCol)
-                )
-                val bytes = resolver.openInputStream(uri)?.use { stream ->
-                    // Android 12 compatibility: bounded read, no Java 9
-                    // InputStream.readNBytes API dependency.
-                    val data = ByteArray(expected + 1)
-                    var count = 0
-                    while (count < data.size) {
-                        val n = stream.read(data, count, data.size - count)
-                        if (n < 0) break
-                        if (n == 0) continue
-                        count += n
+        fun queryEntries(dirId: String): List<Entry>? {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, dirId)
+            return resolver.query(children, columns, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(columns[0])
+                val nameCol = cursor.getColumnIndexOrThrow(columns[1])
+                val mimeCol = cursor.getColumnIndexOrThrow(columns[2])
+                val sizeCol = cursor.getColumnIndexOrThrow(columns[3])
+                buildList {
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(nameCol) ?: continue
+                        val id = cursor.getString(idCol) ?: continue
+                        val isDir = cursor.getString(mimeCol) ==
+                            DocumentsContract.Document.MIME_TYPE_DIR
+                        val size = if (cursor.isNull(sizeCol)) null else cursor.getLong(sizeCol)
+                        add(Entry(id, name, isDir, size))
                     }
-                    data.copyOf(count)
-                } ?: error("Cannot read BIOS $name")
-                if (bytes.size > expected || !kind.valid(bytes)) continue
-                found[name] = bytes
+                }
             }
-        } ?: error("Cannot read selected BIOS folder")
+        }
+        val rootEntries = queryEntries(rootId) ?: error("Cannot read selected BIOS folder")
+        val (found, listed) = collectBios(rootEntries, { queryEntries(it) }) { docId, expected, name ->
+            val uri = DocumentsContract.buildDocumentUriUsingTree(folder, docId)
+            resolver.openInputStream(uri)?.use { stream ->
+                // Android 12 compatibility: bounded read, no Java 9
+                // InputStream.readNBytes API dependency.
+                val data = ByteArray(expected + 1)
+                var count = 0
+                while (count < data.size) {
+                    val n = stream.read(data, count, data.size - count)
+                    if (n < 0) break
+                    if (n == 0) continue
+                    count += n
+                }
+                data.copyOf(count)
+            } ?: error("Cannot read BIOS $name")
+        }
 
         // The player's own PICO-8 is staged on its own, cached between starts.
         val pico8 = try {
