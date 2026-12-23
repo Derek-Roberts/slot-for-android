@@ -352,6 +352,9 @@ impl Engine {
     /// Rewind's key (L2 by default) held or released.
     pub(super) fn rewind_key(&mut self, pressed: bool) {
         if !self.live_game_options().rewind { return; }
+        if pressed && self.game.as_ref().is_some_and(|g| !crate::game::core_supports_rewind(g.core_kind())) {
+            return;
+        }
         if pressed {
             self.rewind_held = true;
             self.rewind_accum = 0.0;

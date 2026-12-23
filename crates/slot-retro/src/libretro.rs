@@ -1520,7 +1520,6 @@ fn copy_home_map(
     if ram.len() < limit || coverage.len() < limit {
         return 0;
     }
-    coverage[..limit].fill(0);
     if source.is_null() || size == 0 {
         // bsnes and others may only describe the work RAM in a memory map.
         if let Some(desc) = descriptors
@@ -1532,9 +1531,33 @@ fn copy_home_map(
         }
     }
     if source.is_null() || size == 0 {
+        coverage[..limit].fill(0);
         return 0;
     }
     let size = size.min(map.ram);
+    // Fast path for unmirrored RAM-only maps (e.g. PS1's 2 MiB main RAM):
+    // single memcpy, optional word-swap, and skip rewriting 2 MiB of all-1
+    // coverage on recycled frame buffers.
+    if map.save_max == 0 && map.mirror_to == map.ram && map.save_at == map.ram {
+        unsafe { std::ptr::copy_nonoverlapping(source, ram.as_mut_ptr(), size); }
+        if map.host_words {
+            let big = descriptors.iter().any(|d| {
+                d.flags & MEMDESC_BIGENDIAN != 0
+                    && !d.ptr.is_null()
+                    && unsafe { (d.ptr as *const u8).add(d.offset) } == source
+            });
+            if big {
+                swap_words(&mut ram[..size]);
+            }
+        }
+        if size == limit && limit > 0 && coverage[0] == 1 && coverage[limit - 1] == 1 {
+            return size;
+        }
+        coverage[..size].fill(1);
+        coverage[size..limit].fill(0);
+        return size;
+    }
+    coverage[..limit].fill(0);
     let mut filled = 0;
     let mut at = 0;
     while at < map.mirror_to {
@@ -4030,6 +4053,103 @@ mod tests {
             ),
             0
         );
+    }
+
+    #[test]
+    fn ps1_fast_path_reuses_recycled_coverage_and_clears_partial_or_missing_ram() {
+        let map = home_map(12).expect("PS1 console 12 must be mapped");
+        let mut psx_ram = vec![0x33u8; 0x200000];
+        psx_ram[0] = 0xAA;
+        psx_ram[0x1FFFFF] = 0xBB;
+        let mut ram = vec![0u8; 0x200000];
+        let mut coverage = vec![0u8; 0x200000];
+
+        // Frame 1 (fresh buffer): fills entire coverage with 1.
+        let filled = copy_home_map(
+            &map,
+            &[],
+            psx_ram.as_ptr(),
+            psx_ram.len(),
+            ptr::null(),
+            0,
+            &mut ram,
+            &mut coverage,
+        );
+        assert_eq!(filled, 0x200000);
+        assert_eq!(coverage[0], 1);
+        assert_eq!(coverage[0x100000], 1);
+        assert_eq!(coverage[0x1FFFFF], 1);
+
+        // Frame 2 (recycled all-1 buffer): updates RAM and keeps coverage intact without clearing.
+        psx_ram[0] = 0xCC;
+        psx_ram[0x1FFFFF] = 0xDD;
+        // Sentinel inside the middle verifies the fast-path skipped rewriting coverage[..limit].
+        coverage[0x100000] = 7;
+        let filled_recycled = copy_home_map(
+            &map,
+            &[],
+            psx_ram.as_ptr(),
+            psx_ram.len(),
+            ptr::null(),
+            0,
+            &mut ram,
+            &mut coverage,
+        );
+        assert_eq!(filled_recycled, 0x200000);
+        assert_eq!(ram[0], 0xCC);
+        assert_eq!(ram[0x1FFFFF], 0xDD);
+        assert_eq!(coverage[0x100000], 7);
+
+        // Partial size < limit on a recycled buffer must clear coverage[size..limit] to 0.
+        let partial = 0x80000;
+        let filled_partial = copy_home_map(
+            &map,
+            &[],
+            psx_ram.as_ptr(),
+            partial,
+            ptr::null(),
+            0,
+            &mut ram,
+            &mut coverage,
+        );
+        assert_eq!(filled_partial, partial);
+        assert_eq!(coverage[0], 1);
+        assert_eq!(coverage[partial - 1], 1);
+        assert_eq!(coverage[partial], 0);
+        assert_eq!(coverage[0x1FFFFF], 0);
+
+        // Returning to full 2 MiB after a partial frame restores all coverage bytes to 1.
+        let filled_again = copy_home_map(
+            &map,
+            &[],
+            psx_ram.as_ptr(),
+            psx_ram.len(),
+            ptr::null(),
+            0,
+            &mut ram,
+            &mut coverage,
+        );
+        assert_eq!(filled_again, 0x200000);
+        assert_eq!(coverage[0], 1);
+        assert_eq!(coverage[partial], 1);
+        assert_eq!(coverage[0x1FFFFF], 1);
+
+        // Missing RAM on a recycled buffer zeroes stale coverage.
+        assert_eq!(
+            copy_home_map(
+                &map,
+                &[],
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                &mut ram,
+                &mut coverage,
+            ),
+            0
+        );
+        assert_eq!(coverage[0], 0);
+        assert_eq!(coverage[0x1FFFFF], 0);
     }
 
 }

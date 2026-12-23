@@ -4245,11 +4245,13 @@ fn pause_emulation_page(core: Option<Core>, platform: Platform, solar: bool, mot
     page.into_iter().unzip()
 }
 /// The paused game's Gameplay page: no Rumble where no core rumbles, no
-/// Rewind on the player's own PICO-8 (its 33 MB state).
+/// Rewind on PICO-8 (33 MB state) or PlayStation / SwanStation (~11.5 MB state).
 fn pause_gameplay_page(core: Option<Core>, platform: Platform) -> (Vec<usize>, Vec<usize>) {
     GAMEPLAY_ROWS.into_iter().zip(GAMEPLAY_KEYS)
         .filter(|&(label, _)| label != 30 || rumble_offered(platform))
-        .filter(|&(label, _)| label != 37 || core != Some(Core::Pico8))
+        .filter(|&(label, _)| {
+            label != 37 || (core.is_none_or(crate::game::core_supports_rewind) && platform != Platform::Psx)
+        })
         .unzip()
 }
 fn pause_rows(linked: bool, requires_relaunch: bool, offered: bool) -> &'static [PauseRow] {

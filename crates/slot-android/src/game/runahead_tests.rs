@@ -15,6 +15,7 @@ enum Failure {
 struct Calls {
     real: usize,
     predicted: Vec<u16>,
+    serialized: usize,
     battery: usize,
     // Port 2 as each real / predicted frame saw it.
     port2_real: Vec<u16>,
@@ -72,6 +73,7 @@ impl RetroCore for CoreFixture {
         std::mem::take(&mut self.pcm)
     }
     fn serialize(&mut self) -> Result<Vec<u8>, CoreError> {
+        self.calls.lock().unwrap().serialized += 1;
         if self.failure == Failure::Snapshot {
             return Err(CoreError::State("snapshot".into()));
         }
@@ -643,4 +645,24 @@ fn empty_pokemon_flash_never_blocks_save_and_eject() {
     assert!(game.state.exists(), "the auto-state is still written");
     assert!(game.take_kept_flash_save());
     assert!(!game.take_kept_flash_save());
+}
+
+#[test]
+fn playstation_swanstation_never_records_rewind_states() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut psx, psx_calls) = session(root.path(), Failure::None);
+    psx.core_kind = Core::SwanStation;
+    for _ in 0..(REWIND_CAPTURE_FRAMES * 2) {
+        assert!(psx.advance(0, false, true));
+    }
+    assert_eq!(psx_calls.lock().unwrap().serialized, 0,
+        "SwanStation must never serialize states for rewind");
+    assert_eq!(psx.rewind_frames, 0);
+
+    // Control: a lightweight core still captures rewind states on schedule.
+    let (mut gba, gba_calls) = session(root.path(), Failure::None);
+    for _ in 0..(REWIND_CAPTURE_FRAMES * 2) {
+        assert!(gba.advance(0, false, true));
+    }
+    assert_eq!(gba_calls.lock().unwrap().serialized, 2);
 }

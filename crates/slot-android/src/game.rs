@@ -708,6 +708,12 @@ fn pad_buttons(full_pad: bool, buttons: ButtonMask, turbo: bool, frame: u32) -> 
     if full_pad { buttons } else { xy_buttons(buttons, turbo, frame) }
 }
 
+/// Rewind serializes states every 6 frames on the GL thread: PICO-8 (33 MB)
+/// and SwanStation (~11.5 MB) would stall 60 fps play, so both skip rewind.
+pub(crate) fn core_supports_rewind(core: Core) -> bool {
+    !matches!(core, Core::Pico8 | Core::SwanStation)
+}
+
 impl GameSession {
 
     /// False while cable lockstep is awaiting the other player. The caller
@@ -740,8 +746,8 @@ impl GameSession {
         self.last_step_timings.core_us = core_started.elapsed().as_micros() as u64;
         if !advanced { return false; }
         self.frame_count = self.frame_count.wrapping_add(1);
-        // The player's own PICO-8's state is 33 MB: no rewind history.
-        if record_rewind && !self.in_multiplayer() && self.core_kind != Core::Pico8 {
+        // Skip rewind recording for multi-megabyte cores (PICO-8, SwanStation).
+        if record_rewind && !self.in_multiplayer() && core_supports_rewind(self.core_kind) {
             self.rewind_frames += 1;
             if self.rewind_frames >= REWIND_CAPTURE_FRAMES {
                 self.rewind_frames = 0;

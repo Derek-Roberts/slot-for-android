@@ -13,20 +13,27 @@ pub(crate) fn psx_bios_present(bios: &Path) -> bool {
 }
 
 /// Core options applied to SwanStation before `retro_load_game` (authentic
-/// BIOS boot intro instead of Android's Fast Boot default, Software GPU for
-/// RetroAchievements and CRT shaders, Libretro Memory Card 1 for .srm saves,
-/// DualShock with digital D-pad + rumble, ARM64 recompiler).
-pub(crate) const SWANSTATION_OPTIONS: [(&str, &str); 10] = [
+/// BIOS boot intro instead of Android's Fast Boot default, threaded Software
+/// GPU for RetroAchievements and CRT shaders, threaded CD-ROM with instant
+/// seek and 4x data read speedup, Libretro Memory Card 1 for .srm saves,
+/// DualShock with digital D-pad + rumble, ARM64 recompiler with LUT fastmem).
+pub(crate) const SWANSTATION_OPTIONS: [(&str, &str); 16] = [
     ("swanstation_BIOS_PatchFastBoot", "false"),
     ("swanstation_GPU_Renderer", "Software"),
+    ("swanstation_GPU_UseThread", "true"),
     ("swanstation_GPU_ResolutionScale", "1"),
     ("swanstation_GPU_TrueColor", "false"),
+    ("swanstation_CDROM_ReadThread", "true"),
+    ("swanstation_CDROM_ReadaheadSectors", "8"),
+    ("swanstation_CDROM_SeekSpeedup", "0"),
+    ("swanstation_CDROM_ReadSpeedup", "4"),
     ("swanstation_MemoryCards_Card1Type", "Libretro"),
     ("swanstation_MemoryCards_Card2Type", "None"),
     ("swanstation_Controller1_ForceAnalog", "false"),
     ("swanstation_Controller1_AnalogDPadInDigitalMode", "true"),
     ("swanstation_Controller1_VibrationBias", "8"),
     ("swanstation_CPU_ExecutionMode", "Recompiler"),
+    ("swanstation_CPU_FastmemMode", "LUT"),
 ];
 
 /// Cache identifier extracted from a staged ROM path: single-file carts use
@@ -1099,11 +1106,16 @@ mod psx_open_tests {
     #[test]
     fn swanstation_options_use_software_gpu_libretro_memcard_and_dualshock_rumble() {
         let opt = |key: &str| SWANSTATION_OPTIONS.iter().find(|&&(k, _)| k == key).map(|&(_, v)| v);
-        assert_eq!(SWANSTATION_OPTIONS.len(), 10);
+        assert_eq!(SWANSTATION_OPTIONS.len(), 16);
         assert_eq!(opt("swanstation_BIOS_PatchFastBoot"), Some("false"));
         assert_eq!(opt("swanstation_GPU_Renderer"), Some("Software"));
+        assert_eq!(opt("swanstation_GPU_UseThread"), Some("true"));
         assert_eq!(opt("swanstation_GPU_ResolutionScale"), Some("1"));
         assert_eq!(opt("swanstation_GPU_TrueColor"), Some("false"));
+        assert_eq!(opt("swanstation_CDROM_ReadThread"), Some("true"));
+        assert_eq!(opt("swanstation_CDROM_ReadaheadSectors"), Some("8"));
+        assert_eq!(opt("swanstation_CDROM_SeekSpeedup"), Some("0"));
+        assert_eq!(opt("swanstation_CDROM_ReadSpeedup"), Some("4"));
         assert_eq!(opt("swanstation_MemoryCards_Card1Type"), Some("Libretro"));
         assert_eq!(opt("swanstation_MemoryCards_Card2Type"), Some("None"));
         assert_eq!(opt("swanstation_Controller1_Type"), None);
@@ -1112,5 +1124,6 @@ mod psx_open_tests {
         assert_eq!(opt("swanstation_Controller1_AnalogDPadInDigitalMode"), Some("true"));
         assert_eq!(opt("swanstation_Controller1_VibrationBias"), Some("8"));
         assert_eq!(opt("swanstation_CPU_ExecutionMode"), Some("Recompiler"));
+        assert_eq!(opt("swanstation_CPU_FastmemMode"), Some("LUT"));
     }
 }
