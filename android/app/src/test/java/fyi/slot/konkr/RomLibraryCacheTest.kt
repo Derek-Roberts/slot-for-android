@@ -1,13 +1,18 @@
 package fyi.slot.konkr
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class RomLibraryCacheTest {
     @Test fun scanAcceptsSupportedExtensionsIndependentOfParentFolder() {
         for (ext in listOf("gba", "gb", "gbc", "zip", "GBA", "GBC", "ZIP",
-                "nes", "fc", "unf", "sfc", "SMC", "md", "gen", "smd", "bin")) {
+                "nes", "fc", "unf", "sfc", "SMC", "md", "gen", "smd", "bin",
+                "chd", "pbp", "cue", "iso", "m3u", "CHD", "M3U")) {
             assertTrue(RomLibrary.isSupportedRomExtension(ext))
         }
         for (ext in listOf("ps2", "psp", "7z", "sav", "")) {
@@ -78,5 +83,82 @@ class RomLibraryCacheTest {
         val index = org.json.JSONArray().put(game).toString()
         val merged = RomLibrary.mergeGames(index, listOf(org.json.JSONObject(game.toString())))!!
         assertTrue(RomLibrary.sameIndex(index, merged))
+    }
+
+    @Test fun psxFoldersAreScannedWhileOtherPlayStationFoldersStaySkipped() {
+        for (dir in listOf("psx", "ps1", "playstation")) {
+            assertFalse(dir in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+            assertFalse(dir in RomLibrary.IGNORED_DIRECTORIES)
+        }
+        assertTrue("ps2" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        assertTrue("psp" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+    }
+
+    @Test fun m3uPlaylistsAndCueSheetsHideReferencedDiscsAndTracksOnly() {
+        val m3u = "\uFEFF#EXTM3U\n\n# Discs\nFinal Fantasy VII (USA) (Disc 1).chd\n" +
+            "discs\\Final Fantasy VII (USA) (Disc 2).cue\n"
+        assertEquals(
+            listOf(
+                "Final Fantasy VII (USA) (Disc 1).chd",
+                "discs/Final Fantasy VII (USA) (Disc 2).cue",
+            ),
+            RomLibrary.parseM3uEntries(m3u)
+        )
+        val cue = """
+            REM Multi-track disc
+            FILE "Castlevania (USA) (Track 1).bin" BINARY
+              TRACK 01 MODE2/2352
+                INDEX 01 00:00:00
+            file Castlevania_Track2.img BINARY
+              TRACK 02 AUDIO
+                INDEX 01 00:00:00
+        """.trimIndent()
+        assertEquals(
+            listOf("Castlevania (USA) (Track 1).bin", "Castlevania_Track2.img"),
+            RomLibrary.parseCueFiles(cue)
+        )
+        val hidden = RomLibrary.hiddenSiblings(listOf(m3u), listOf(cue))
+        assertTrue("final fantasy vii (usa) (disc 1).chd" in hidden)
+        assertTrue("final fantasy vii (usa) (disc 2).cue" in hidden)
+        assertTrue("castlevania (usa) (track 1).bin" in hidden)
+        assertTrue("castlevania_track2.img" in hidden)
+        // Mega Drive .bin files not referenced by any .cue stay visible.
+        assertFalse("sonic the hedgehog (usa).bin" in hidden)
+    }
+
+    @Test fun opticalCacheEvictsOldestUnplayedDiscsAndNeverDeletesActiveOrCarts() {
+        val root = Files.createTempDirectory("psx-cache-test").toFile()
+        try {
+            val d1 = "1".repeat(64)
+            val d2 = "2".repeat(64)
+            val d3 = "3".repeat(64)
+            val d4 = "4".repeat(64)
+            val oldest = File(root, "$d1.chd").apply { writeBytes(ByteArray(400)); setLastModified(1_000L) }
+            val olderDir = File(root, d2).apply {
+                mkdirs()
+                File(this, "game.cue").writeBytes(ByteArray(100))
+                File(this, "game.bin").writeBytes(ByteArray(300))
+                setLastModified(2_000L)
+            }
+            val recent = File(root, "$d3.pbp").apply { writeBytes(ByteArray(400)); setLastModified(3_000L) }
+            val active = File(root, "$d4.iso").apply { writeBytes(ByteArray(500)); setLastModified(4_000L) }
+            val cart = File(root, "${"a".repeat(64)}.gba").apply { writeBytes(ByteArray(900)); setLastModified(500L) }
+
+            PsxDiscCache.trim(root, active, maxBytes = 1_000L)
+
+            assertTrue("active disc must stay", active.isFile)
+            assertTrue("most recent unplayed disc fits budget", recent.isFile)
+            assertFalse("oldest disc folder evicted", olderDir.exists())
+            assertFalse("oldest single disc evicted", oldest.exists())
+            assertTrue("non-PSX cartridge file untouched", cart.isFile)
+
+            assertEquals("Disc 1.chd", PsxDiscCache.normalizeRelativePath("", "./Disc 1.chd"))
+            assertEquals("sub/Track 01.bin", PsxDiscCache.normalizeRelativePath("sub", "Track 01.bin"))
+            assertNull(PsxDiscCache.normalizeRelativePath("", "../escape.bin"))
+            assertNull(PsxDiscCache.normalizeRelativePath("sub", "/etc/passwd"))
+            assertNull(PsxDiscCache.normalizeRelativePath("", "C:\\disc.bin"))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

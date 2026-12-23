@@ -53,7 +53,8 @@ internal fun Romm.saves(context: Context, romId: Long): List<ServerSave> = asset
 
 /** A save's bytes: /api/saves/{id}/content, or its download path on
  *  an older RomM. */
-internal fun Romm.downloadSave(context: Context, save: ServerSave): ByteArray = downloadAsset(context, "saves", save)
+internal fun Romm.downloadSave(context: Context, save: ServerSave): ByteArray =
+    downloadAsset(context, "saves", save, MAX_SAVE)
 
 /** Deletes saves from the server (POST /api/saves/delete, RomM 3 and
  *  later): a save the player deleted everywhere (SaveDeletes). */
@@ -72,7 +73,8 @@ internal fun Romm.uploadSave(context: Context, romId: Long, emulator: String, fi
 
 internal fun Romm.states(context: Context, romId: Long): List<ServerSave> = assets(context, "states", romId)
 
-internal fun Romm.downloadState(context: Context, state: ServerSave): ByteArray = downloadAsset(context, "states", state)
+internal fun Romm.downloadState(context: Context, state: ServerSave): ByteArray =
+    downloadAsset(context, "states", state, MAX_STATE)
 
 internal fun Romm.deleteStates(context: Context, ids: List<Long>) = deleteAssets(context, "states", ids)
 
@@ -101,13 +103,14 @@ internal fun Romm.serverAsset(asset: JSONObject): ServerSave {
         asset.optString("file_name_no_tags").takeIf { it.isNotBlank() && it != "null" } ?: name)
 }
 
-internal fun Romm.downloadAsset(context: Context, kind: String, asset: ServerSave): ByteArray {
+internal fun Romm.downloadAsset(context: Context, kind: String, asset: ServerSave,
+                                limit: Int = MAX_SAVE): ByteArray {
     val what = kind.removeSuffix("s")
-    val reply = authorizedRaw(context, "/api/$kind/${asset.id}/content")
+    val reply = authorizedRaw(context, "/api/$kind/${asset.id}/content", limit)
     if (reply.code == 200) return reply.body
     if (reply.code == 404 && asset.downloadPath.isNotBlank()) {
         val path = if (asset.downloadPath.startsWith("/")) asset.downloadPath else "/" + asset.downloadPath
-        val old = authorizedRaw(context, path)
+        val old = authorizedRaw(context, path, limit)
         if (old.code == 200) return old.body
         throw IOException("RomM $what download HTTP ${old.code}")
     }

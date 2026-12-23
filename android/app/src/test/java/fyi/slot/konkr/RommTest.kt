@@ -26,7 +26,11 @@ class RommTest {
         assertEquals(Systems.NES, Romm.platformOf("famicom"))
         assertEquals(Systems.SNES, Romm.platformOf("sfam"))
         assertEquals(Systems.MD, Romm.platformOf("genesis"))
-        assertNull(Romm.platformOf("psx"))
+        assertEquals(Systems.PSX, Romm.platformOf("psx"))
+        assertEquals(Systems.PSX, Romm.platformOf("ps1"))
+        assertEquals(Systems.PSX, Romm.platformOf("playstation"))
+        assertEquals(Systems.PSX, Romm.platformOf("sony-playstation"))
+        assertNull(Romm.platformOf("ps2"))
     }
 
     @Test
@@ -245,5 +249,56 @@ class RommTest {
         assertEquals(listOf("mslug.nv", "mslug.srm"), geolith.companions.map { it.first })
         assertEquals(4L, RommSaves.newestNamed(saves, geolith, "mslug.nv")?.id)
         assertNull(RommSaves.newestNamed(saves, geolith, "mslug.srm"))
+    }
+
+    @Test
+    fun playStationStatesSavesAndMultiDiscArchivesAreSupported() {
+        assertEquals(32 * 1024 * 1024, Romm.MAX_STATE)
+        assertTrue(Romm.MAX_STATE > Romm.MAX_SAVE)
+        assertEquals(listOf("psx", "ps1", "playstation"), Romm.folderNames("sony-playstation", Systems.PSX))
+        assertEquals("psx", Romm.folderNames("psx", Systems.PSX).first())
+
+        val f = java.io.File("x")
+        val psx = RetroArchStorage.Target("content://roms/psx/Crash.chd", "Crash", "SwanStation",
+            f, f, f, f, f, f, null, null, false, "id")
+        assertEquals("Crash.srm", psx.saveName)
+        assertTrue(psx.companions.isEmpty())
+        val saves = listOf(
+            Romm.ServerSave(10, "Crash.srm", "2026-12-20T10:00:00", "swanstation", ""),
+            Romm.ServerSave(11, "Crash.srm", "2026-12-20T12:00:00", "other", ""),
+        )
+        assertEquals(10L, RommSaves.newest(saves, psx)?.id)
+
+        // Zip-slip protection and archive helpers for multi-file PSX RomM downloads.
+        assertEquals("Disc 1.chd", Romm.safeZipRelativePath("./Disc 1.chd"))
+        assertEquals("sub/Track 01.bin", Romm.safeZipRelativePath("sub\\Track 01.bin"))
+        assertNull(Romm.safeZipRelativePath("../escape.chd"))
+        assertNull(Romm.safeZipRelativePath("sub/../../escape.chd"))
+        assertNull(Romm.safeZipRelativePath("/abs/path.chd"))
+        assertNull(Romm.safeZipRelativePath("C:\\disc.bin"))
+        assertNull(Romm.safeZipRelativePath("bad\u0000name.bin"))
+        assertTrue(Romm.isArchiveJunk("__MACOSX/._Disc 1.chd"))
+        assertTrue(Romm.isArchiveJunk(".DS_Store"))
+        assertFalse(Romm.isArchiveJunk("Disc 1.chd"))
+
+        assertEquals(
+            listOf("Disc 1.chd", "Disc 2.chd"),
+            Romm.stripCommonRoot(listOf("FF7/Disc 1.chd", "FF7/Disc 2.chd"))
+        )
+        assertEquals(
+            "Disc 1.chd\nDisc 2.chd\n",
+            Romm.autoM3uContent(listOf("Disc 2.chd", "Disc 1.chd"))
+        )
+        assertEquals(
+            "Game (Disc 1).cue\nGame (Disc 2).cue\n",
+            Romm.autoM3uContent(listOf("Game (Disc 2).cue", "Game (Disc 2).bin", "Game (Disc 1).cue", "Game (Disc 1).bin"))
+        )
+        assertNull(Romm.autoM3uContent(listOf("Game.m3u", "Disc 1.chd", "Disc 2.chd")))
+        assertNull(Romm.autoM3uContent(listOf("Game.cue", "Game.bin")))
+
+        assertEquals("Game.m3u", Romm.selectPrimaryPsxFile(listOf("Disc 1.chd", "Game.m3u", "Disc 2.chd")))
+        assertEquals("Game.cue", Romm.selectPrimaryPsxFile(listOf("Game.bin", "Game.cue")))
+        assertEquals("Game.chd", Romm.selectPrimaryPsxFile(listOf("Game.chd", "readme.txt")))
+        assertNull(Romm.selectPrimaryPsxFile(listOf("readme.txt", "cover.png")))
     }
 }

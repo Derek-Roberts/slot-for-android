@@ -3,6 +3,8 @@ package fyi.slot.konkr
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.widget.Toast
 import fyi.slot.konkr.MainActivity.Companion.PREFS
 import fyi.slot.konkr.MainActivity.Companion.SAVE_ROOT
@@ -12,6 +14,8 @@ import fyi.slot.konkr.MainActivity.Companion.TAG
 import fyi.slot.konkr.MainActivity.CoreStateChoice
 import fyi.slot.konkr.MainActivity.SharedGbaChoice
 import java.io.File
+import java.util.ArrayDeque
+import java.util.Locale
 
 /* Starting a game: the launch the engine asks for, read from the Storage Access Framework. */
 
@@ -113,43 +117,73 @@ internal fun MainActivity.loadGameFromSaf(rawUri: String) {
             }
             val copyAt = SystemClock.elapsedRealtime()
             val dir = File(cacheDir, "rom-cache").apply { mkdirs() }
-            val target = File(dir, "$digest.$ext")
-            // Always open via Android SAF; no assumptions about physical filesystem paths.
-            // A warm copy of this ROM under way is waited for, not made twice.
-            // Splore is no file: PICO-8 opens it with -splore, and the
-            // cart it is given only names it.
-            if (splore && !target.isFile) target.writeText(Systems.SPLORE_CART)
-            if (twin == null && (!target.isFile || target.length() < Systems.minRomBytes(ext))) RomWarmCache.awaitCopy(rawUri, target)
-            if (!target.isFile || target.length() < Systems.minRomBytes(ext)) {
-                val temp = File(dir, "$digest.tmp")
-                try {
-                    if (ext == Systems.NEOGEO_SET) contentResolver.openInputStream(source)?.use { input ->
-                        RomSource.copyNeoGeoSet(input, temp)
-                    } ?: error("Cannot read this ROM")
-                    else contentResolver.openInputStream(source)?.use { input ->
-                        RomSource.useRom(input, name) { raw, embeddedExt ->
-                            require(embeddedExt == ext) { "ZIP cartridge type changed" }
-                            temp.outputStream().buffered().use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                var copied = 0L
-                                while (true) {
-                                    val n = raw.read(buffer)
-                                    if (n < 0) break
-                                    copied += n
-                                    require(copied <= RomSource.maxRomBytes(ext)) {
-                                        "ROM exceeds ${RomSource.maxRomBytes(ext) shr 20} MiB"
+            val isPsx = Systems.platformFor(ext) == Systems.PSX
+            val isPsxMulti = ext == "cue" || ext == "m3u"
+            val target: File = if (isPsxMulti) {
+                val staged = stagePsxMultiDisc(this@loadGameFromSaf, source, dir, digest, name)
+                RomWarmCache.launching.compareAndSet(rawUri, null)
+                val discDir = File(dir, digest)
+                RomWarmCache.played(discDir)
+                RomWarmCache.played(staged)
+                PsxDiscCache.trim(dir, discDir)
+                staged
+            } else if (isPsx) {
+                val single = File(dir, "$digest.$ext")
+                val sourceSize = querySafSize(this@loadGameFromSaf, source)
+                if (!single.isFile || single.length() < Systems.minRomBytes(ext) ||
+                    (sourceSize > 0L && single.length() != sourceSize)) {
+                    val temp = File(dir, "$digest.tmp")
+                    try {
+                        contentResolver.openInputStream(source)?.use { input ->
+                            streamToFile(input, temp, RomSource.maxRomBytes(ext), Systems.minRomBytes(ext))
+                        } ?: error("Cannot read this disc")
+                        check(temp.renameTo(single)) { "Cannot cache disc" }
+                    } finally { temp.delete() }
+                }
+                RomWarmCache.launching.compareAndSet(rawUri, null)
+                RomWarmCache.played(single)
+                PsxDiscCache.trim(dir, single)
+                single
+            } else {
+                val cart = File(dir, "$digest.$ext")
+                // Always open via Android SAF; no assumptions about physical filesystem paths.
+                // A warm copy of this ROM under way is waited for, not made twice.
+                // Splore is no file: PICO-8 opens it with -splore, and the
+                // cart it is given only names it.
+                if (splore && !cart.isFile) cart.writeText(Systems.SPLORE_CART)
+                if (twin == null && (!cart.isFile || cart.length() < Systems.minRomBytes(ext))) RomWarmCache.awaitCopy(rawUri, cart)
+                if (!cart.isFile || cart.length() < Systems.minRomBytes(ext)) {
+                    val temp = File(dir, "$digest.tmp")
+                    try {
+                        if (ext == Systems.NEOGEO_SET) contentResolver.openInputStream(source)?.use { input ->
+                            RomSource.copyNeoGeoSet(input, temp)
+                        } ?: error("Cannot read this ROM")
+                        else contentResolver.openInputStream(source)?.use { input ->
+                            RomSource.useRom(input, name) { raw, embeddedExt ->
+                                require(embeddedExt == ext) { "ZIP cartridge type changed" }
+                                temp.outputStream().buffered().use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var copied = 0L
+                                    while (true) {
+                                        val n = raw.read(buffer)
+                                        if (n < 0) break
+                                        copied += n
+                                        require(copied <= RomSource.maxRomBytes(ext)) {
+                                            "ROM exceeds ${RomSource.maxRomBytes(ext) shr 20} MiB"
+                                        }
+                                        output.write(buffer, 0, n)
                                     }
-                                    output.write(buffer, 0, n)
+                                    require(copied >= Systems.minRomBytes(ext)) { "ROM too small" }
                                 }
-                                require(copied >= Systems.minRomBytes(ext)) { "ROM too small" }
                             }
-                        }
-                    } ?: error("Cannot read this ROM")
-                    check(temp.renameTo(target)) { "Cannot cache ROM" }
-                } finally { temp.delete() }
+                        } ?: error("Cannot read this ROM")
+                        check(temp.renameTo(cart)) { "Cannot cache ROM" }
+                    } finally { temp.delete() }
+                }
+                RomWarmCache.launching.compareAndSet(rawUri, null)
+                RomWarmCache.played(cart)
+                cart
             }
-            RomWarmCache.launching.compareAndSet(rawUri, null)
-            RomWarmCache.played(target)
             step = "saves"
             val romReadyAt = SystemClock.elapsedRealtime()
             val savedCore = nativeCoreForUri(rawUri)
@@ -419,4 +453,261 @@ internal fun MainActivity.loadGameFromSaf(rawUri: String) {
             RomWarmCache.launching.compareAndSet(rawUri, null)
         }
     }
+}
+
+/** Optical disc cache management for PlayStation 1 single-file discs and
+ *  multi-file .cue/.m3u folders under cacheDir/rom-cache/. */
+internal object PsxDiscCache {
+    internal const val MAX_CACHE_BYTES: Long = 4L * 1024 * 1024 * 1024
+    private val SINGLE_DISC = Regex("[a-f0-9]{64}\\.(chd|pbp|iso|cue|m3u)")
+    private val MULTI_DISC_DIR = Regex("[a-f0-9]{64}")
+
+    internal fun isOpticalEntry(file: File): Boolean =
+        (file.isFile && SINGLE_DISC.matches(file.name)) ||
+            (file.isDirectory && MULTI_DISC_DIR.matches(file.name))
+
+    internal fun entrySize(file: File): Long {
+        if (file.isFile) return file.length()
+        if (!file.isDirectory) return 0L
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(file)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeFirst()
+            for (child in current.listFiles().orEmpty()) {
+                if (child.isDirectory) stack.add(child) else if (child.isFile) total += child.length()
+            }
+        }
+        return total
+    }
+
+    /** Evicts the least recently played PlayStation disc files/folders so the
+     *  optical cache stays within [maxBytes], never deleting [active]. */
+    internal fun trim(cacheDir: File, active: File, maxBytes: Long = MAX_CACHE_BYTES) {
+        val entries = cacheDir.listFiles()?.filter(::isOpticalEntry) ?: return
+        val activeCanonical = try { active.canonicalFile } catch (_: Exception) { active.absoluteFile }
+        val sorted = entries.sortedByDescending { it.lastModified() }
+        var kept = entrySize(active)
+        for (entry in sorted) {
+            val entryCanonical = try { entry.canonicalFile } catch (_: Exception) { entry.absoluteFile }
+            if (entryCanonical == activeCanonical) continue
+            val size = entrySize(entry)
+            if (kept + size > maxBytes) {
+                if (entry.isDirectory) entry.deleteRecursively() else entry.delete()
+            } else {
+                kept += size
+            }
+        }
+    }
+
+    /** Resolves a relative disc/track reference against [baseDir], rejecting
+     *  absolute paths, drive letters, NUL bytes, and ".." traversal. */
+    internal fun normalizeRelativePath(baseDir: String, rawRef: String): String? {
+        val cleaned = rawRef.trim().replace('\\', '/')
+        if (cleaned.isEmpty() || cleaned.startsWith("/") || '\u0000' in cleaned || ':' in cleaned) {
+            return null
+        }
+        val combined = if (baseDir.isEmpty()) cleaned else "$baseDir/$cleaned"
+        val result = ArrayList<String>()
+        for (segment in combined.split('/')) {
+            when (segment) {
+                "", "." -> if (segment.isEmpty()) return null
+                ".." -> return null
+                else -> result.add(segment)
+            }
+        }
+        return if (result.isEmpty()) null else result.joinToString("/")
+    }
+}
+
+private data class SafChild(val id: String, val name: String, val isDir: Boolean, val size: Long)
+
+private data class PendingPsxFile(val relPath: String, val uri: Uri, val size: Long)
+
+private fun querySafSize(context: Context, uri: Uri): Long = try {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+    } ?: -1L
+} catch (_: Exception) { -1L }
+
+private fun querySafDisplayName(context: Context, uri: Uri): String? = try {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+    }
+} catch (_: Exception) { null }
+
+private fun streamToFile(input: java.io.InputStream, target: File, maxBytes: Long, minBytes: Int) {
+    target.outputStream().buffered().use { output ->
+        val buffer = ByteArray(256 * 1024)
+        var copied = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            copied += n
+            require(copied <= maxBytes) { "ROM exceeds ${maxBytes shr 20} MiB" }
+            output.write(buffer, 0, n)
+        }
+        require(copied >= minBytes) { "ROM too small" }
+    }
+}
+
+private fun safParentDirectoryId(context: Context, docUri: Uri): String? {
+    val treeId = try { DocumentsContract.getTreeDocumentId(docUri) } catch (_: Exception) { return null }
+    val docId = try { DocumentsContract.getDocumentId(docUri) } catch (_: Exception) { return null }
+    try {
+        val path = DocumentsContract.findDocumentPath(context.contentResolver, docUri)?.path
+        if (path != null && path.size >= 2) return path[path.size - 2]
+    } catch (_: Exception) { }
+    val slash = docId.lastIndexOf('/')
+    if (slash > 0) {
+        val candidate = docId.substring(0, slash)
+        if (candidate.length >= treeId.length) return candidate
+    }
+    return treeId
+}
+
+private fun listSafChildren(
+    context: Context,
+    treeUri: Uri,
+    dirId: String,
+    cache: MutableMap<String, List<SafChild>>,
+): List<SafChild> = cache.getOrPut(dirId) {
+    val result = ArrayList<SafChild>()
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
+    val columns = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_SIZE,
+    )
+    context.contentResolver.query(childrenUri, columns, null, null, null)?.use { c ->
+        val idCol = c.getColumnIndexOrThrow(columns[0])
+        val nameCol = c.getColumnIndexOrThrow(columns[1])
+        val mimeCol = c.getColumnIndexOrThrow(columns[2])
+        val sizeCol = c.getColumnIndex(columns[3])
+        while (c.moveToNext()) {
+            val id = c.getString(idCol) ?: continue
+            val name = c.getString(nameCol) ?: continue
+            val isDir = c.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR
+            val size = if (sizeCol >= 0 && !c.isNull(sizeCol)) c.getLong(sizeCol) else -1L
+            result.add(SafChild(id, name, isDir, size))
+        }
+    }
+    result
+}
+
+private fun resolveSafChild(
+    context: Context,
+    treeUri: Uri,
+    startDirId: String,
+    relPath: String,
+    cache: MutableMap<String, List<SafChild>>,
+): Pair<Uri, Long>? {
+    val segments = relPath.split('/')
+    var currentDirId = startDirId
+    for (i in 0 until segments.size - 1) {
+        val wanted = segments[i]
+        val children = listSafChildren(context, treeUri, currentDirId, cache)
+        val match = children.firstOrNull { it.isDir && it.name == wanted }
+            ?: children.firstOrNull { it.isDir && it.name.equals(wanted, ignoreCase = true) }
+            ?: return null
+        currentDirId = match.id
+    }
+    val fileName = segments.last()
+    val children = listSafChildren(context, treeUri, currentDirId, cache)
+    val match = children.firstOrNull { !it.isDir && it.name == fileName }
+        ?: children.firstOrNull { !it.isDir && it.name.equals(fileName, ignoreCase = true) }
+        ?: return null
+    return DocumentsContract.buildDocumentUriUsingTree(treeUri, match.id) to match.size
+}
+
+/** Stages a multi-file PlayStation 1 .cue or .m3u and every referenced sibling
+ *  disc/track into cacheDir/rom-cache/<digest>/ preserving exact relative names. */
+private fun stagePsxMultiDisc(
+    context: Context,
+    source: Uri,
+    romCacheDir: File,
+    digest: String,
+    fallbackName: String,
+): File {
+    val authority = source.authority ?: error("Invalid disc URI")
+    val treeId = DocumentsContract.getTreeDocumentId(source)
+    val treeUri = DocumentsContract.buildTreeDocumentUri(authority, treeId)
+    val parentId = safParentDirectoryId(context, source)
+        ?: error("Cannot locate disc folder")
+    val entryName = querySafDisplayName(context, source)
+        ?.takeIf { it.isNotBlank() && '/' !in it && '\\' !in it }
+        ?: fallbackName
+    val entrySize = querySafSize(context, source)
+    val discDir = File(romCacheDir, digest).apply { mkdirs() }
+    val canonicalRoot = discDir.canonicalPath + File.separator
+
+    val queue = ArrayDeque<PendingPsxFile>()
+    val visited = HashSet<String>()
+    val dirCache = HashMap<String, List<SafChild>>()
+
+    queue.add(PendingPsxFile(entryName, source, entrySize))
+    visited.add(entryName.lowercase(Locale.ROOT))
+
+    var totalStaged = 0L
+    while (queue.isNotEmpty()) {
+        val item = queue.removeFirst()
+        val dest = File(discDir, item.relPath)
+        check(dest.canonicalPath.startsWith(canonicalRoot)) { "Unsafe disc path: ${item.relPath}" }
+        dest.parentFile?.mkdirs()
+
+        val itemExt = item.relPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val minBytes = if (itemExt == "m3u" || itemExt == "cue") 4 else 1
+        if (!dest.isFile || dest.length() < minBytes || (item.size > 0L && dest.length() != item.size)) {
+            val temp = File(dest.parentFile, ".${dest.name}.tmp")
+            try {
+                context.contentResolver.openInputStream(item.uri)?.use { input ->
+                    streamToFile(input, temp, RomSource.MAX_PSX_BYTES, minBytes)
+                } ?: error("Cannot read disc file: ${item.relPath}")
+                check(temp.renameTo(dest)) { "Cannot cache disc file: ${item.relPath}" }
+            } finally { temp.delete() }
+        }
+        totalStaged += dest.length()
+        require(totalStaged <= RomSource.MAX_PSX_BYTES) { "Multi-disc set exceeds 4 GiB" }
+
+        val refs = when (itemExt) {
+            "m3u" -> {
+                val text = dest.inputStream().use { input ->
+                    val buf = ByteArray(RomLibrary.MAX_PLAYLIST_BYTES)
+                    var n = 0
+                    while (n < buf.size) {
+                        val read = input.read(buf, n, buf.size - n)
+                        if (read <= 0) break
+                        n += read
+                    }
+                    String(buf, 0, n, Charsets.UTF_8)
+                }
+                RomLibrary.parseM3uEntries(text)
+            }
+            "cue" -> {
+                val text = dest.inputStream().use { input ->
+                    val buf = ByteArray(RomLibrary.MAX_PLAYLIST_BYTES)
+                    var n = 0
+                    while (n < buf.size) {
+                        val read = input.read(buf, n, buf.size - n)
+                        if (read <= 0) break
+                        n += read
+                    }
+                    String(buf, 0, n, Charsets.UTF_8)
+                }
+                RomLibrary.parseCueFiles(text)
+            }
+            else -> emptyList()
+        }
+        val baseDir = item.relPath.substringBeforeLast('/', "")
+        for (ref in refs) {
+            val normalized = PsxDiscCache.normalizeRelativePath(baseDir, ref)
+                ?: error("Unsafe disc reference: $ref")
+            if (!visited.add(normalized.lowercase(Locale.ROOT))) continue
+            val (childUri, childSize) = resolveSafChild(context, treeUri, parentId, normalized, dirCache)
+                ?: error("Missing disc file: $ref")
+            queue.add(PendingPsxFile(normalized, childUri, childSize))
+        }
+    }
+    return File(discDir, entryName)
 }

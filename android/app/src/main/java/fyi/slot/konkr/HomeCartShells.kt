@@ -89,9 +89,10 @@ internal fun HomeCartLabels.shell(rom: Rom): String {
         Systems.WS -> "ws"
         Systems.LYNX -> "lynx"
         Systems.POKEMINI -> "pokemini"
-        // HuCards and the Neo Geo's AES carts (Siham 2026-11-27).
+        // HuCards, Neo Geo AES carts, and PlayStation 1 discs.
         Systems.PCE -> "pce"
         Systems.NEOGEO -> "neogeo"
+        Systems.PSX -> "psx"
         else -> ""
     }
 }

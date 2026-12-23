@@ -67,7 +67,7 @@ internal object HomeCartLabels {
      *  System's western, Japanese and card moulds are selected separately. */
     internal val NEW_LABEL_PLATFORMS = setOf(
         Systems.SMS, Systems.GG, Systems.NGP, Systems.WS, Systems.LYNX, Systems.POKEMINI,
-        Systems.PCE, Systems.NEOGEO)
+        Systems.PCE, Systems.NEOGEO, Systems.PSX)
 
     /** The home systems whose real labels slot. fetches. */
     internal val LABEL_PLATFORMS = setOf(Systems.NES, Systems.SNES, Systems.MD) + NEW_LABEL_PLATFORMS
@@ -128,6 +128,7 @@ internal object HomeCartLabels {
         "sms_card" to floatArrayOf(18f / 312, 21f / 500, 279f / 312, 290f / 500),
         "lynx" to floatArrayOf(5f / 312, 69f / 326, 302f / 312, 211f / 326),
         "pokemini" to floatArrayOf(19f / 312, 107f / 300, 274f / 312, 149f / 300),
+        "psx" to floatArrayOf(14f / 312, 14f / 312, 284f / 312, 284f / 312),
     )
 
     internal val ANY_REGION = listOf("us", "wor", "eu", "jp", "ss", "fr", "de", "uk", "sp", "it", "asi", "kr")
@@ -295,9 +296,10 @@ internal object HomeCartLabels {
         fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
         val (id, password, soft) = creds
         val url = "$API?devid=${enc(id)}&devpassword=${enc(password)}&softname=${enc(soft)}" +
-            "&output=json&romtype=rom&systemeid=${systemId(rom.platform)}&crc=$crc" +
+            "&output=json&romtype=rom&systemeid=${systemId(rom.platform)}" +
+            (if (crc.isNotBlank()) "&crc=$crc" else "") +
             "&romnom=${enc(rom.filename.ifBlank { rom.title })}" +
-            (if (rom.size > 0) "&romtaille=${rom.size}" else "")
+            (if (rom.size > 0 && rom.platform != Systems.PSX) "&romtaille=${rom.size}" else "")
         return get(url, MAX_JSON, shouldContinue)
     }
 
@@ -389,6 +391,9 @@ internal object HomeCartLabels {
         // A Neo Geo game is a set of chips: the art set knows it by its name
         // (or its parent's, for a clone), never by a checksum.
         if (rom.platform == Systems.NEOGEO) neoGeoKey(context, rom) to null
+        // PlayStation discs are hundreds of MiB: never stream them for CRC32
+        // on-device; look up by title/filename on ScreenScraper instead.
+        else if (rom.platform == Systems.PSX) "" to null
         else HomeFingerprintCache.get(context, rom.uri, rom.size, rom.modified) {
             RomReads.read(rom.uri) {
                 val stream = context.contentResolver.openInputStream(Uri.parse(rom.uri))
@@ -421,11 +426,12 @@ internal object HomeCartLabels {
                 if (!shouldContinue()) return@submit null
                 try {
                     val (whole, bare) = fingerprints(context, listed)
-                    val rom = try { withDumpRegion(context, listed, listOfNotNull(whole, bare).distinct()) }
+                    val crcs = listOfNotNull(whole, bare).filter { it.isNotBlank() }.distinct()
+                    val rom = try { withDumpRegion(context, listed, crcs) }
                         catch (error: Exception) { Log.w(TAG, "Dump region unknown", error); listed }
                     val own = try {
                         if (!ownOnly && listed in ownMisses && SlotArtSet.hasFreshIndexes(context, listOf(rom.platform))) null
-                        else ownLabel(context, rom, listOfNotNull(whole, bare).distinct()).also {
+                        else ownLabel(context, rom, crcs).also {
                             if (ownOnly && it == null && shouldContinue() && SlotArtSet.hasFreshIndexes(context, listOf(rom.platform))) ownMisses.add(listed)
                         }
                     }
@@ -521,15 +527,16 @@ internal object HomeCartLabels {
             var outcome = "NOT_FOUND"
             try {
                 val (whole, bare) = early?.let { it.whole to it.bare } ?: fingerprints(context, rom)
+                val lookupCrcs = listOfNotNull(whole, bare).filter { it.isNotBlank() }.distinct()
                 // A cart whose name and header give no region is drawn as
                 // the dump it is (a Japanese game in a Famicom cart).
                 rom = if (early != null) rom.copy(region = early.region)
-                    else try { withDumpRegion(context, rom, listOfNotNull(whole, bare).distinct()) }
+                    else try { withDumpRegion(context, rom, lookupCrcs) }
                     catch (error: Exception) { Log.w(TAG, "Dump region unknown", error); rom }
                 // slot. for Android's own art set first (art.slot-android.app),
                 // then ScreenScraper for the dumps it doesn't hold.
                 val own = if (early != null) early.own
-                    else try { ownLabel(context, rom, listOfNotNull(whole, bare).distinct()) }
+                    else try { ownLabel(context, rom, lookupCrcs) }
                     catch (error: Exception) { Log.w(TAG, "Own art set lookup failed", error); null }
                 var media: Media? = own?.first
                 var imageBytes: ByteArray? = own?.second
@@ -542,7 +549,10 @@ internal object HomeCartLabels {
                     asks++
                     asked = true
                     var reply: Http? = null
-                    for (crc in listOfNotNull(whole, bare).distinct()) {
+                    // For PS1 discs (no on-device CRC32), query ScreenScraper by
+                    // cleaned title/filename with an empty crc parameter.
+                    val queries = lookupCrcs.ifEmpty { listOf("") }
+                    for (crc in queries) {
                         if (!shouldContinue()) break
                         reply = lookup(rom, crc, auth, shouldContinue)
                         if (reply.code != 404) break
@@ -574,7 +584,10 @@ internal object HomeCartLabels {
                 val png = labelPng(imageBytes ?: continue, chosen, rom) ?: continue
                 if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
                 val stale = needsRecut(context, real, rom)
-                val crcFiles = listOfNotNull(whole, bare).distinct().map { File(File(context.filesDir, REAL_DIR), "$it.png") }
+                val cacheKeys = lookupCrcs.ifEmpty {
+                    listOf("psx-" + GameKeys.fnv(rom.filename.ifBlank { rom.title }))
+                }
+                val crcFiles = cacheKeys.map { File(File(context.filesDir, REAL_DIR), "$it.png") }
                 val before = if (stale) crcFiles.firstOrNull { it.isFile }?.readBytes() else null
                 for (file in crcFiles) writeAtomic(file, png)
                 real.put(rom.uri, shell(rom))

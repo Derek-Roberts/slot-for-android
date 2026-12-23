@@ -44,10 +44,17 @@ internal object BiosLibrary {
         // Universe BIOS, also FinalBurn Neo's), aes.zip (the AES, Geolith).
         Kind("neogeo.zip", NEOGEO_BIOS_MAX, Systems.NEOGEO, ::isZip),
         Kind("aes.zip", NEOGEO_BIOS_MAX, Systems.NEOGEO, ::isZip),
+        // PlayStation 1 (SwanStation): exact 512 KiB BIOS dumps.
+        Kind("scph5501.bin", PSX_BIOS_SIZE, Systems.PSX, sized(PSX_BIOS_SIZE)),
+        Kind("scph5500.bin", PSX_BIOS_SIZE, Systems.PSX, sized(PSX_BIOS_SIZE)),
+        Kind("scph5502.bin", PSX_BIOS_SIZE, Systems.PSX, sized(PSX_BIOS_SIZE)),
+        Kind("scph1001.bin", PSX_BIOS_SIZE, Systems.PSX, sized(PSX_BIOS_SIZE)),
+        Kind("psxonpsp660.bin", PSX_BIOS_SIZE, Systems.PSX, sized(PSX_BIOS_SIZE)),
     )
 
     /** A Neo Geo BIOS set is a few MB (neogeo.zip with every Universe BIOS). */
     private const val NEOGEO_BIOS_MAX = 16 * 1024 * 1024
+    private const val PSX_BIOS_SIZE = 524_288
 
     private fun isZip(bytes: ByteArray): Boolean = bytes.size > 22 &&
         bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() &&
@@ -77,6 +84,7 @@ internal object BiosLibrary {
         Systems.MD -> "Mega Drive"
         Systems.POKEMINI -> "Pokemon mini"
         Systems.NEOGEO -> "Neo Geo"
+        Systems.PSX -> "PlayStation"
         else -> name
     }
 
@@ -223,7 +231,8 @@ internal object BiosLibrary {
         require(allowEmpty || found.isNotEmpty() || pico8) {
             "No BIOS slot. knows found (gba_bios.bin, gb_bios.bin, gbc_bios.bin, " +
                 "lynxboot.img, bios.gg, bios_U.sms, bios_E.sms, bios_J.sms, bios_MD.bin, bios.min, " +
-                "neogeo.zip, aes.zip, PICO-8)"
+                "neogeo.zip, aes.zip, scph5501.bin, scph5500.bin, scph5502.bin, scph1001.bin, " +
+                "psxonpsp660.bin, PICO-8)"
         }
         val dest = File(context.filesDir, "BIOS").apply { mkdirs() }
         check(dest.isDirectory) { "BIOS destination unavailable" }

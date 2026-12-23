@@ -17,7 +17,7 @@ internal fun HomeCartLabels.studioArt(context: Context, uri: String): Pair<ByteA
     val listed = games(context).firstOrNull { it.uri == uri } ?: return null to null
     val (whole, bare) = try { fingerprints(context, listed) } catch (_: Exception) { return null to null }
     try { HomeFingerprintCache.flush(context) } catch (_: Exception) { }
-    val crcs = listOfNotNull(whole, bare).distinct()
+    val crcs = listOfNotNull(whole, bare).filter { it.isNotBlank() }.distinct()
     val rom = try { withDumpRegion(context, listed, crcs) } catch (_: Exception) { listed }
     var real: ByteArray? = try {
         ownLabel(context, rom, crcs)?.let { (media, bytes) -> labelPng(bytes, media, rom) }
@@ -59,17 +59,18 @@ internal fun HomeCartLabels.studioGameLabel(context: Context, uri: String, entri
  *  tried in turn (a dump's own, then its headerless one). */
 internal fun HomeCartLabels.studioLabel(context: Context, platform: String, name: String, crcs: List<String>): ByteArray? {
     loadShells(context)
-    if (systemId(platform) == null || crcs.isEmpty()) return null
+    if (systemId(platform) == null || (crcs.isEmpty() && platform != Systems.PSX)) return null
+    val cacheKeys = crcs.ifEmpty { listOf("psx-" + GameKeys.fnv(name)) }
     val dir = File(context.filesDir, REAL_DIR)
-    crcs.map { File(dir, "$it.png") }.firstOrNull { it.isFile && it.length() in 8L..MAX_IMAGE.toLong() }
+    cacheKeys.map { File(dir, "$it.png") }.firstOrNull { it.isFile && it.length() in 8L..MAX_IMAGE.toLong() }
         ?.let { return it.readBytes() }
-    val key = platform + ":" + crcs.joinToString(",")
+    val key = platform + ":" + cacheKeys.joinToString(",")
     if (key in studioMisses) return null
     try {
         val chosen = Rom("", platform, name, name, -1, -1, "", "")
         ownLabel(context, chosen, crcs)?.let { (media, bytes) ->
             labelPng(bytes, media, chosen)?.let { png ->
-                writeAtomic(File(dir, "${crcs.first()}.png"), png)
+                writeAtomic(File(dir, "${cacheKeys.first()}.png"), png)
                 return png
             }
         }
@@ -81,7 +82,8 @@ internal fun HomeCartLabels.studioLabel(context: Context, platform: String, name
     if (android.os.SystemClock.elapsedRealtime() < closedUntil) return null
     val rom = Rom("", platform, name, name, -1, -1, "", "")
     val go = { true }
-    for (crc in crcs) {
+    val queries = crcs.ifEmpty { listOf("") }
+    for (crc in queries) {
         val reply = lookup(rom, crc, creds, go)
         when (reply.code) {
             200 -> {
@@ -90,7 +92,7 @@ internal fun HomeCartLabels.studioLabel(context: Context, platform: String, name
                 val image = get(media.url, MAX_IMAGE, go)
                 if (image.code != 200) return null
                 val png = labelPng(image.body, media, rom) ?: break
-                writeAtomic(File(dir, "$crc.png"), png)
+                writeAtomic(File(dir, "${crc.ifBlank { cacheKeys.first() }}.png"), png)
                 return png
             }
             404 -> Thread.sleep(150L)

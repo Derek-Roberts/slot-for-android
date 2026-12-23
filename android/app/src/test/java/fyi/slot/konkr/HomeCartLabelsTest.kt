@@ -183,4 +183,23 @@ class HomeCartLabelsTest {
         val copier = ByteArray(512) + plain
         assertEquals(crc(plain), HomeCartLabels.checksums(ByteArrayInputStream(copier)).second)
     }
+
+    @Test
+    fun playStationDiscsUseTheDiscShellAndLabelWindow() {
+        assertTrue(Systems.PSX in HomeCartLabels.NEW_LABEL_PLATFORMS)
+        assertTrue(Systems.PSX in HomeCartLabels.LABEL_PLATFORMS)
+        val disc = rom(Systems.PSX, "Final Fantasy VII (USA)")
+        assertEquals("psx", HomeCartLabels.shell(disc))
+        val window = HomeCartLabels.WINDOWS["psx"]!!
+        assertEquals(14f / 312, window[0], 0.0001f)
+        assertEquals(14f / 312, window[1], 0.0001f)
+        assertEquals(284f / 312, window[2], 0.0001f)
+        assertEquals(284f / 312, window[3], 0.0001f)
+        assertEquals("us", HomeCartLabels.labelRegions(disc).first())
+        assertEquals("jp", HomeCartLabels.labelRegions(rom(Systems.PSX, "Pepsiman (Japan)")).first())
+        val render = HomeCartLabels.Media("support-2D", "us", "https://a/psx-disc")
+        val texture = HomeCartLabels.Media("support-texture", "us", "https://a/psx-label")
+        assertEquals(render, HomeCartLabels.pick(listOf(render), disc))
+        assertEquals(texture, HomeCartLabels.pick(listOf(render, texture), disc))
+    }
 }

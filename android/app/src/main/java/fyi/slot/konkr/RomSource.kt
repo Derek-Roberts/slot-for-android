@@ -31,9 +31,16 @@ internal object RomSource {
      *  commercial ones are about 100 MB). */
     const val MAX_NEOGEO_BYTES: Long = 256L * 1024 * 1024
 
-    /** The most a cartridge of this extension may hold. */
-    fun maxRomBytes(ext: String): Long =
-        if (Systems.platformFor(ext) == Systems.NEOGEO) MAX_NEOGEO_BYTES else MAX_ROM_BYTES
+    /** The biggest PlayStation 1 disc image slot. stages (multi-disc PBPs
+     *  and CD images can reach several GiB). */
+    const val MAX_PSX_BYTES: Long = 4L * 1024 * 1024 * 1024
+
+    /** The most a cartridge or disc of this extension may hold. */
+    fun maxRomBytes(ext: String): Long = when (Systems.platformFor(ext)) {
+        Systems.NEOGEO -> MAX_NEOGEO_BYTES
+        Systems.PSX -> MAX_PSX_BYTES
+        else -> MAX_ROM_BYTES
+    }
 
     /** A Neo Geo set's ROM chip as MAME and FinalBurn Neo name them:
      *  201-p1.p1, 201-c1.c1, 232-m1.m1, k2k4s-p1.bin... */

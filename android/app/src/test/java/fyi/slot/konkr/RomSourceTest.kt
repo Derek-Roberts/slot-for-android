@@ -201,4 +201,13 @@ class RomSourceTest {
         assertEquals(RomSource.MAX_ROM_BYTES, RomSource.maxRomBytes("pce"))
     }
 
+    @Test fun playStationDiscsAllowUpToFourGiB() {
+        assertEquals(4L * 1024 * 1024 * 1024, RomSource.MAX_PSX_BYTES)
+        for (ext in listOf("chd", "pbp", "cue", "iso", "m3u", "CHD", "PBP")) {
+            assertEquals(ext, RomSource.MAX_PSX_BYTES, RomSource.maxRomBytes(ext))
+        }
+        assertEquals(RomSource.MAX_ROM_BYTES, RomSource.maxRomBytes("gba"))
+        assertEquals(RomSource.MAX_NEOGEO_BYTES, RomSource.maxRomBytes("neo"))
+    }
+
 }

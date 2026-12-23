@@ -20,8 +20,15 @@ internal object RomWarmCache {
     /** A Neo Geo set or .neo warmed: up to half the budget. */
     private const val MAX_NEOGEO = MAX_TOTAL / 2
     // Home-console ROMs share the same 256 MiB eviction budget as GB/GBA;
-    // a Neo Geo set is kept whole, as its .zip.
-    private val CACHE_NAME = Regex("[a-f0-9]{64}\\.(${(Systems.ROM_EXTENSIONS + Systems.NEOGEO_SET).joinToString("|")})")
+    // a Neo Geo set is kept whole, as its .zip. PlayStation 1 optical discs
+    // are managed separately by MainGameLaunch's 4 GiB optical cache budget.
+    private val CACHE_NAME = Regex(
+        "[a-f0-9]{64}\\.(${
+            (Systems.ROM_EXTENSIONS + Systems.NEOGEO_SET)
+                .filter { Systems.platformFor(it) != Systems.PSX }
+                .joinToString("|")
+        })"
+    )
     /** A key stops the reading for this long; a launch of the same ROM
      *  takes the copy over meanwhile (A is a key too). */
     private const val PAUSE_MS = 700L
@@ -72,6 +79,9 @@ internal object RomWarmCache {
             } catch (_: RomSource.NeoGeoSet) { Systems.NEOGEO_SET
             } catch (_: Exception) { return }
         } else name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        // Never speculatively copy hundreds of MiB of optical disc images while
+        // scrolling the PlayStation shelf; MainGameLaunch stages them on launch.
+        if (Systems.platformFor(ext) == Systems.PSX) return
         val limit = if (Systems.platformFor(ext) == Systems.NEOGEO) MAX_NEOGEO else MAX_ROM
         val digest = GameKeys.digest(rawUri)
         val dir = File(context.cacheDir, "rom-cache").apply { mkdirs() }

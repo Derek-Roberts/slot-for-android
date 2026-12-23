@@ -55,4 +55,25 @@ class RaSmartCacheTest {
         assertFalse(RaSmartCache.canReuse(valid.copy(md5 = valid.md5.uppercase()),
             valid.size, valid.modified))
     }
+
+    @Test fun playStationUsesPluggableDiscHasher() {
+        assertEquals(12, RaSmartCache.PSX_CONSOLE)
+        assertEquals(
+            "abcdef0123456789abcdef0123456789",
+            RaSmartCache.validMd5("ABCDEF0123456789ABCDEF0123456789")
+        )
+        assertNull(RaSmartCache.validMd5(null))
+        assertNull(RaSmartCache.validMd5("short"))
+        assertNull(RaSmartCache.validMd5("g".repeat(32)))
+        assertNull(RaSmartCache.psxHasher)
+        val hook: (android.content.Context, android.net.Uri, String) -> String? = { _, _, _ ->
+            "0123456789abcdef0123456789abcdef"
+        }
+        try {
+            RaSmartCache.psxHasher = hook
+            assertEquals(hook, RaSmartCache.psxHasher)
+        } finally {
+            RaSmartCache.psxHasher = null
+        }
+    }
 }

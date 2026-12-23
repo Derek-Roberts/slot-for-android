@@ -38,6 +38,8 @@ internal object Romm {
     internal const val MAX_JSON = 32 * 1024 * 1024
     /** An in-game save: a few hundred KB at most (GBA 128 KB, N64 none). */
     internal const val MAX_SAVE = 4 * 1024 * 1024
+    /** A resume state: SwanStation's PlayStation 1 states can reach several MiB. */
+    internal const val MAX_STATE = 32 * 1024 * 1024
     /** A BIOS from the server: a full neogeo.zip (every Universe BIOS) is
      *  more than a save's 4 MB; BiosLibrary takes up to 16 MB. */
     internal const val MAX_FIRMWARE = 16 * 1024 * 1024
@@ -61,7 +63,8 @@ internal object Romm {
 
     class Game(val id: Long, val platform: String, val slug: String, val file: String,
                val title: String, val size: Long, val crc: String,
-               val regions: String = "", val revision: String = "")
+               val regions: String = "", val revision: String = "",
+               val multi: Boolean = false)
 
     /** RomM's platform slugs (IGDB's) for the six systems slot. plays. */
     internal fun platformOf(slug: String): String? = Systems.platformForRommSlug(slug)

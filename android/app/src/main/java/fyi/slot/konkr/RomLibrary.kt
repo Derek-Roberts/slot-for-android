@@ -31,6 +31,8 @@ internal object RomLibrary {
     private const val MAX_DIRECTORIES = 5000
     /** The saved index of MAX_ROMS carts, with long non-Latin names. */
     internal const val CACHE_MAX_BYTES = 32 * 1024 * 1024
+    /** Maximum bytes read from a .m3u playlist or .cue sheet during scanning. */
+    internal const val MAX_PLAYLIST_BYTES = 64 * 1024
     private const val MAX_DEPTH = 12
 
     internal data class ScanResult(val json: String, val count: Int, val truncated: Boolean)
@@ -76,7 +78,8 @@ internal object RomLibrary {
      *  Geo sets FinalBurn Neo knows are carts (NeoGeoSets). */
     private data class Directory(val id: String, val depth: Int, val folder: String,
                                  val neoGeo: Boolean = false, val arcade: Boolean = false,
-                                 val superGrafx: Boolean = false)
+                                 val superGrafx: Boolean = false,
+                                 val hiddenPaths: Set<String> = emptySet())
     /** A cart file listed in the first pass, read in the second. */
     private data class Candidate(val id: String, val name: String, val extension: String,
                                  val size: Long, val modified: Long, val dir: Directory)
@@ -141,6 +144,8 @@ internal object RomLibrary {
             // Null means provider unavailable, not an empty ROM folder.
             val listing = resolver.query(children, columns, null, null, null)
                 ?: throw java.io.IOException("SAF folder listing unavailable")
+            val dirCandidates = ArrayList<Candidate>()
+            val dirSubdirs = ArrayList<Directory>()
             listing.use { cursor ->
                 val idIndex = cursor.getColumnIndexOrThrow(columns[0])
                 val nameIndex = cursor.getColumnIndexOrThrow(columns[1])
@@ -156,7 +161,7 @@ internal object RomLibrary {
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         val arcade = dir.arcade || arcadeFolder(name)
                         if (dir.depth < MAX_DEPTH && (arcadeFolder(name) || !ignoredDirectory(name))) {
-                            pending.add(Directory(id, dir.depth + 1, name,
+                            dirSubdirs.add(Directory(id, dir.depth + 1, name,
                                 dir.neoGeo || neoGeoFolder(name) || arcade, arcade,
                                 dir.superGrafx || superGrafxFolder(name)))
                         }
@@ -172,16 +177,63 @@ internal object RomLibrary {
                     }
                     // An arcade folder's other games (CPS, MAME...) are no Neo Geo carts.
                     if (dir.arcade && (extension !in NEOGEO_FILES || !NeoGeoSets.isSet(context, name))) continue
-                    if (found.size >= MAX_CANDIDATES) {
-                        truncated = true
-                        break
-                    }
                     val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex))
                         cursor.getLong(sizeIndex) else -1L
                     val modified = if (modifiedIndex >= 0 && !cursor.isNull(modifiedIndex))
                         cursor.getLong(modifiedIndex) else -1L
-                    found.add(Candidate(id, name, extension, size, modified, dir))
+                    dirCandidates.add(Candidate(id, name, extension, size, modified, dir))
                 }
+            }
+            // Per-directory multi-file / multi-disc deduplication: hide disc
+            // files listed in .m3u playlists and track files referenced by .cue
+            // sheets so multi-disc / multi-track PS1 games appear as one disc.
+            val hiddenHere = HashSet<String>()
+            val hiddenInChild = HashMap<String, HashSet<String>>()
+            for (path in dir.hiddenPaths) {
+                if ('/' in path) {
+                    val head = path.substringBefore('/')
+                    val tail = path.substringAfter('/')
+                    if (head.isNotEmpty() && tail.isNotEmpty()) {
+                        hiddenInChild.getOrPut(head) { HashSet() }.add(tail)
+                    }
+                } else if (path.isNotEmpty()) {
+                    hiddenHere.add(path)
+                }
+            }
+            if (dirCandidates.any { it.extension == "m3u" || it.extension == "cue" }) {
+                val m3uTexts = dirCandidates.filter { it.extension == "m3u" }.map {
+                    readSmallText(context, DocumentsContract.buildDocumentUriUsingTree(treeUri, it.id))
+                }
+                val cueTexts = dirCandidates.filter { it.extension == "cue" }.map {
+                    readSmallText(context, DocumentsContract.buildDocumentUriUsingTree(treeUri, it.id))
+                }
+                hiddenHere.addAll(hiddenSiblings(m3uTexts, cueTexts))
+                for (text in m3uTexts) {
+                    for (entry in parseM3uEntries(text)) {
+                        val rel = entry.trimStart('/').lowercase(Locale.ROOT)
+                        if ('/' in rel) {
+                            val head = rel.substringBefore('/')
+                            val tail = rel.substringAfter('/')
+                            if (head.isNotEmpty() && tail.isNotEmpty()) {
+                                hiddenInChild.getOrPut(head) { HashSet() }.add(tail)
+                            }
+                        }
+                    }
+                }
+            }
+            for (sub in dirSubdirs) {
+                val childHidden = hiddenInChild[sub.folder.lowercase(Locale.ROOT)].orEmpty()
+                pending.add(if (childHidden.isEmpty()) sub else sub.copy(hiddenPaths = childHidden))
+            }
+            for (candidate in dirCandidates) {
+                if (candidate.extension != "m3u" && candidate.name.lowercase(Locale.ROOT) in hiddenHere) {
+                    continue
+                }
+                if (found.size >= MAX_CANDIDATES) {
+                    truncated = true
+                    break
+                }
+                found.add(candidate)
             }
             progress?.invoke(found.size, 0)
         }
@@ -575,8 +627,9 @@ internal object RomLibrary {
      * thousands of files, and listing them through SAF is most of a scan's
      * time. Our own systems' folders (gb, gbc, gba, sgb, nes, famicom, snes,
      * sfc, snesna, megadrive, megadrivejp, genesis, mastersystem, gamegear, ngp, ngpc,
-     * wonderswan, wonderswancolor, neogeo, pcengine, tg16, supergrafx...) and any folder with an
-     * unknown name are still searched, so custom layouts keep working.
+     * wonderswan, wonderswancolor, neogeo, pcengine, tg16, supergrafx, psx, ps1,
+     * playstation...) and any folder with an unknown name are still searched,
+     * so custom layouts keep working.
      */
     internal val OTHER_SYSTEM_DIRECTORIES = setOf(
         "3do", "adam", "ags", "amiga", "amiga1200", "amiga600", "amigacd32", "amstradcpc",
@@ -594,7 +647,7 @@ internal object RomLibrary {
         "naomi2", "naomigd", "nds", "neogeocd", "neogeocdjp", "ngage",
         "odyssey2", "openbor", "oric", "palm", "pc", "pc88", "pc98", "pcarcade",
         "pcenginecd", "pcfx", "plus4", "ports", "ps2", "ps3",
-        "ps4", "psp", "psvita", "psx", "pv1000", "quake", "samcoupe", "saturn", "saturnjp",
+        "ps4", "psp", "psvita", "pv1000", "quake", "samcoupe", "saturn", "saturnjp",
         "scummvm", "scv", "sega32x", "sega32xjp", "sega32xna", "segacd", "sg-1000",
         "solarus", "spectravideo", "steam", "stv", "supervision", "supracan",
         "switch", "symbian", "tanodragon", "tg-cd", "ti99", "tic80", "to8", "trs-80",
@@ -603,6 +656,69 @@ internal object RomLibrary {
         "x1", "x68000", "xbox", "xbox360", "zmachine", "zx81", "zxnext",
         "zxspectrum"
     )
+
+    /** Non-comment disc paths listed in a .m3u playlist, preserving order. */
+    internal fun parseM3uEntries(text: String): List<String> =
+        text.removePrefix("\uFEFF").lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .map { it.replace('\\', '/') }
+            .toList()
+
+    /** Track filenames referenced by FILE "..." or FILE name directives in a .cue sheet. */
+    internal fun parseCueFiles(text: String): List<String> {
+        val result = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (raw in text.removePrefix("\uFEFF").lineSequence()) {
+            val line = raw.trim()
+            if (!line.startsWith("FILE", ignoreCase = true)) continue
+            if (line.length <= 4 || !line[4].isWhitespace()) continue
+            val rest = line.substring(4).trimStart()
+            val name = if (rest.startsWith('"')) {
+                val end = rest.indexOf('"', 1)
+                if (end > 1) rest.substring(1, end) else ""
+            } else {
+                rest.takeWhile { !it.isWhitespace() }
+            }.trim().replace('\\', '/')
+            if (name.isNotEmpty() && seen.add(name.lowercase(Locale.ROOT))) {
+                result.add(name)
+            }
+        }
+        return result
+    }
+
+    /** Lowercased basenames referenced by .m3u playlists or .cue sheets in a
+     *  directory, hidden from the shelf so multi-disc / multi-track games
+     *  appear as a single disc. */
+    internal fun hiddenSiblings(m3uTexts: Collection<String>, cueTexts: Collection<String>): Set<String> {
+        val hidden = HashSet<String>()
+        for (text in m3uTexts) {
+            for (entry in parseM3uEntries(text)) {
+                val base = entry.substringAfterLast('/').trim().lowercase(Locale.ROOT)
+                if (base.isNotEmpty()) hidden.add(base)
+            }
+        }
+        for (text in cueTexts) {
+            for (entry in parseCueFiles(text)) {
+                val base = entry.substringAfterLast('/').trim().lowercase(Locale.ROOT)
+                if (base.isNotEmpty()) hidden.add(base)
+            }
+        }
+        return hidden
+    }
+
+    private fun readSmallText(context: Context, fileUri: Uri, limit: Int = MAX_PLAYLIST_BYTES): String = try {
+        context.contentResolver.openInputStream(fileUri)?.use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            while (out.size() < limit) {
+                val n = stream.read(buffer, 0, minOf(buffer.size, limit - out.size()))
+                if (n <= 0) break
+                out.write(buffer, 0, n)
+            }
+            String(out.toByteArray(), Charsets.UTF_8)
+        }.orEmpty()
+    } catch (_: Exception) { "" }
 
     private fun wsBattery(context: Context, fileUri: Uri, name: String): Boolean {
         // Local SAF documents are usually seekable. A pipe/cloud provider

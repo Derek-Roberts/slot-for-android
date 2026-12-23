@@ -23,7 +23,7 @@ class BiosFromRommTest {
 
     @Test fun allRecognizedSystemsAreEligibleForAutomaticRommBios() {
         val supported = setOf(Systems.GB, Systems.GBC, Systems.GBA, Systems.LYNX,
-            Systems.GG, Systems.SMS, Systems.MD, Systems.POKEMINI, Systems.NEOGEO)
+            Systems.GG, Systems.SMS, Systems.MD, Systems.POKEMINI, Systems.NEOGEO, Systems.PSX)
         assertEquals(supported, BiosLibrary.ROMM_AUTO_PLATFORMS)
         for (system in supported) {
             assertEquals(BiosLibrary.namesFor(system), BiosLibrary.automaticNamesFor(system))
@@ -65,7 +65,21 @@ class BiosFromRommTest {
         assertFalse(BiosLibrary.valid("gba_bios.bin", gba.copyOf(16_000)))
         assertTrue(BiosLibrary.valid("gb_bios.bin", ByteArray(256)))
         assertTrue(BiosLibrary.valid("gbc_bios.bin", ByteArray(2_304)))
-        assertFalse(BiosLibrary.valid("scph5501.bin", ByteArray(524_288)))
+        assertFalse(BiosLibrary.valid("unknown_bios.bin", ByteArray(524_288)))
+    }
+
+    @Test fun playStationBiosAreExact512KiBAndNamedPlayStation() {
+        val expected = listOf(
+            "scph5501.bin", "scph5500.bin", "scph5502.bin", "scph1001.bin", "psxonpsp660.bin"
+        )
+        assertEquals(expected, BiosLibrary.namesFor(Systems.PSX))
+        for (name in expected) {
+            assertTrue(name, BiosLibrary.valid(name, ByteArray(524_288)))
+            assertTrue(name.uppercase(), BiosLibrary.valid(name.uppercase(), ByteArray(524_288)))
+            assertFalse("$name too small", BiosLibrary.valid(name, ByteArray(524_287)))
+            assertFalse("$name too large", BiosLibrary.valid(name, ByteArray(524_289)))
+            assertEquals("PlayStation", BiosLibrary.systemOf(name))
+        }
     }
 
     @Test fun theToastNamesTheSystems() {
