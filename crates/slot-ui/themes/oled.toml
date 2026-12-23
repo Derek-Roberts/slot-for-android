@@ -22,6 +22,7 @@ shelves.POKEMINI = { ground = "#000000", line = "#303036" }
 shelves.PICO8 = { ground = "#000000", line = "#303036" }
 shelves.NEOGEO = { ground = "#000000", line = "#303036" }
 shelves.PCE = { ground = "#000000", line = "#303036" }
+shelves.PSX = { ground = "#000000", line = "#303036" }
 shelves.ANDROID = { ground = "#000000", line = "#303036" }
 shelves.Recents = { ground = "#000000", line = "#303036" }
 shelves.Favorites = { ground = "#000000", line = "#303036" }

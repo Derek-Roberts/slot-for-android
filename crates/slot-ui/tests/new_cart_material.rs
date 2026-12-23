@@ -149,3 +149,72 @@ fn japanese_master_system_body_is_one_flat_plastic_in_white() {
         assert!((v - frame).abs() <= 6, "lower body {v} vs frame {frame} at {x},{y}");
     }
 }
+
+#[test]
+fn psx_disc_has_hollow_spindle_hole_and_circular_outline_bare_and_labelled() {
+    for scale in [1.0, 4.0 / 3.0, 3.0] {
+        density::with_scale(scale, || {
+            for finish in [ShellFinish::Solid, ShellFinish::Clear] {
+                let c = cart(HomeMould::Psx, [24, 24, 28], finish);
+                assert_eq!(slot_ui::cart_box_for(&c), (312, 312));
+                assert_eq!(slot_ui::label_rect(&c), (14, 14, 284, 284));
+
+                let (lw, lh) = slot_ui::label_size(&c);
+                let (tw, th) = (density::px(lw), density::px(lh));
+                let solid_label = [240, 80, 140, 255].repeat((tw * th) as usize);
+
+                let bare = slot_ui::cart_face_with_material(&c, Some(vec![0; (tw * th * 4) as usize]));
+                let labelled = slot_ui::cart_face_with_material(&c, Some(solid_label));
+
+                for (kind, face) in [("bare", &bare), ("labelled", &labelled)] {
+                    let (fw, fh) = (density::px(face.w), density::px(face.h));
+                    let at = |x: u32, y: u32| &face.rgba[((y * fw + x) * 4) as usize..][..4];
+                    // Center pixel (w/2, h/2): hollow spindle hole must have alpha 0.
+                    assert_eq!(at(fw / 2, fh / 2)[3], 0, "{kind} {finish:?} @{scale}: center hole not transparent");
+                    // Corner pixels: circular disc outline must have alpha 0.
+                    for (cx, cy) in [(0, 0), (fw - 1, 0), (0, fh - 1), (fw - 1, fh - 1)] {
+                        assert_eq!(at(cx, cy)[3], 0, "{kind} {finish:?} @{scale}: corner ({cx},{cy}) not transparent");
+                    }
+                }
+
+                // Printable ring takes the opaque solid label.
+                let ring = pixel(&labelled, 156, 70);
+                assert_eq!(ring, &[240, 80, 140, 255], "{finish:?} @{scale}: printable ring must show opaque label");
+
+                // Inner polycarbonate clamping ring stays free of label ink and matches bare.
+                let clamp_bare = pixel(&bare, 156, 124);
+                let clamp_lab = pixel(&labelled, 156, 124);
+                assert_eq!(clamp_lab, clamp_bare, "{finish:?} @{scale}: clamping ring must not be covered by label");
+                assert!(clamp_lab[3] > 0 && clamp_lab[3] < 255, "{finish:?} @{scale}: clamping ring stays translucent: {clamp_lab:?}");
+            }
+        });
+    }
+}
+
+#[test]
+fn psx_handwritten_title_sits_above_spindle_hole() {
+    let mut c = cart(HomeMould::Psx, [24, 24, 28], ShellFinish::Solid);
+    c.stem = "Metal Gear Solid (USA)".into();
+    c.title = "Metal Gear Solid".into();
+    let (ink, tw, th) = slot_ui::handwritten_label_art(&c);
+    let ink_ref = ink.as_slice();
+    // Upper printable arc (y in 20..95) contains visible marker ink.
+    let upper_ink = (20..95u32)
+        .flat_map(|y| (40..tw - 40).map(move |x| ink_ref[((y * tw + x) * 4 + 3) as usize]))
+        .filter(|&a| a > 128)
+        .count();
+    assert!(upper_ink > 50, "expected handwritten title ink in upper arc, found {upper_ink} texels");
+    // Center spindle hole and inner mirror ring (r < 54) have zero ink.
+    let (cx, cy) = (tw as f32 / 2.0, th as f32 / 2.0);
+    for y in 0..th {
+        for x in 0..tw {
+            if (x as f32 - cx).hypot(y as f32 - cy) < 53.0 {
+                assert_eq!(ink[((y * tw + x) * 4 + 3) as usize], 0, "ink bled into hub at ({x},{y})");
+            }
+        }
+    }
+    // Full handwritten face keeps the hollow center hole transparent.
+    let face = slot_ui::cart_face(&c);
+    assert_eq!(pixel(&face, 156, 156)[3], 0);
+    assert_eq!(pixel(&face, 0, 0)[3], 0);
+}

@@ -40,6 +40,7 @@ impl HomeMould {
             HomeMould::Pico8 => Platform::Pico8,
             HomeMould::NeoGeo => Platform::NeoGeo,
             HomeMould::Pce => Platform::Pce,
+            HomeMould::Psx => Platform::Psx,
             HomeMould::Android => Platform::Android,
         }
     }
@@ -68,9 +69,8 @@ impl HomeMould {
             Platform::Pico8 => Some(HomeMould::Pico8),
             Platform::NeoGeo => Some(HomeMould::NeoGeo),
             Platform::Pce => Some(HomeMould::Pce),
+            Platform::Psx => Some(HomeMould::Psx),
             Platform::Android => Some(HomeMould::Android),
-            // Placeholder until PSX disc mould lands.
-            Platform::Psx => None,
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
         }
     }
@@ -103,6 +103,7 @@ impl HomeMould {
             HomeMould::Pico8 => Outline::Pico8,
             HomeMould::NeoGeo => Outline::NeoGeo,
             HomeMould::Pce => Outline::Pce,
+            HomeMould::Psx => Outline::Psx,
             HomeMould::Android => Outline::Android,
         }
     }
@@ -251,9 +252,8 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
         Platform::Pico8 => HomeSystem::Pico8,
         Platform::NeoGeo => HomeSystem::NeoGeo,
         Platform::Pce => HomeSystem::Pce,
+        Platform::Psx => HomeSystem::Psx,
         Platform::Android => HomeSystem::Android,
-        // Placeholder until PSX disc mould lands.
-        Platform::Psx => return None,
         Platform::Gba | Platform::Gb | Platform::Gbc => return None,
     };
     let (mould, colour, glitter) = home_pick(system, stem, region, maker);

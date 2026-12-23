@@ -237,6 +237,7 @@ pub fn home_slot_png(family: usize, theme: usize) -> (&'static [u8], &'static [u
             include_bytes!(concat!("../../../assets/home/slot_", $part, "_neogeo", $suffix, ".png")).as_slice(),
             include_bytes!(concat!("../../../assets/home/slot_", $part, "_pce", $suffix, ".png")).as_slice(),
             include_bytes!(concat!("../../../assets/home/slot_", $part, "_android", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_", $part, "_psx", $suffix, ".png")).as_slice(),
         ]};
     }
     const BACK: [[&[u8]; CONSOLE_SLOTS]; BAR_THEMES] = [bars!("back", ""), bars!("back", "_dark"), bars!("back", "_light")];
@@ -315,6 +316,8 @@ pub fn home_slot_family(cart: &slot_store::Cart) -> Option<usize> {
         M::Pce => 16,
         // 3.5.0: the Android cart's graphite bar (tools/android-mould/bar.py).
         M::Android => 17,
+        // PlayStation 1 classic grey disc-tray bar (tools/psx-mould/make.py).
+        M::Psx => 18,
     })
 }
 

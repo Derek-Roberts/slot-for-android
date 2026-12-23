@@ -13,11 +13,11 @@ use crate::themes::{Mosaic, ThemeDef};
 use crate::wallpaper_scale::{self, Crop};
 
 /// The shelves' keys, in wallpaper::SHELF_KEYS's order.
-pub const MOSAIC_KEYS: [&str; 19] =
+pub const MOSAIC_KEYS: [&str; 20] =
     ["GBA", "GB", "GBC", "NES", "SNES", "MD", "SMS", "GG", "NGP", "WS", "LYNX", "POKEMINI", "PICO8",
-     "NEOGEO", "PCE", "ANDROID", "Recents", "Favorites", "GBAV"];
+     "NEOGEO", "PCE", "PSX", "ANDROID", "Recents", "Favorites", "GBAV"];
 
-const MASKS: [&[u8]; 19] = [
+const MASKS: [&[u8]; 20] = [
     include_bytes!("../../../assets/wallpapers/GBA.png"),
     include_bytes!("../../../assets/wallpapers/GB.png"),
     include_bytes!("../../../assets/wallpapers/GBC.png"),
@@ -37,6 +37,8 @@ const MASKS: [&[u8]; 19] = [
     // versions' lines.
     include_bytes!("../../../assets/wallpapers/NEOGEO.png"),
     include_bytes!("../../../assets/wallpapers/PCE.png"),
+    // PlayStation 1 shelf mosaic (tools/psx-mould/make.py).
+    include_bytes!("../../../assets/wallpapers/PSX.png"),
     // The Android shelf's drawing (tools/android-mould/wallpaper.py, 3.5.0).
     include_bytes!("../../../assets/wallpapers/ANDROID.png"),
     include_bytes!("../../../assets/wallpapers/Recents.png"),

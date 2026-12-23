@@ -559,13 +559,30 @@ fn frost_well(s: &Spec, under: &mut [u8], plastic: &[u8]) {
     for y in y0..y1 { well.extend_from_slice(&under[(y * fw + x0) * 4..(y * fw + x1) * 4]); }
     crate::mosaic::soften(&mut well, w, h, px(4).max(1) as usize);
     // The haze: the plastic's own colour, halfway to white.
-    let mid = ((y0 + h / 2) * fw + x0 + w / 2) * 4;
+    let psx = s.body == Body::Home(HomeMould::Psx);
+    let mid_y = if psx { y0 + h / 5 } else { y0 + h / 2 };
+    let mid = (mid_y * fw + x0 + w / 2) * 4;
     let haze = [0, 1, 2].map(|c| (plastic[mid + c] as u32 + 255) / 2);
+    let k = density::scale();
+    let (wl, hl) = (lw as f32, lh as f32);
     for y in 0..h {
         for x in 0..w {
+            let strength = if psx {
+                1.0 - label_frame(HomeMould::Psx, x as f32 / k, y as f32 / k, wl, hl)
+            } else {
+                1.0
+            };
+            if strength <= 0.0 {
+                continue;
+            }
             let (from, to) = ((y * w + x) * 4, ((y + y0) * fw + x + x0) * 4);
             for c in 0..3 {
-                under[to + c] = ((well[from + c] as u32 * 55 + haze[c] * 45) / 100) as u8;
+                let frosted = (well[from + c] as u32 * 55 + haze[c] * 45) / 100;
+                under[to + c] = if strength >= 1.0 {
+                    frosted as u8
+                } else {
+                    (under[to + c] as f32 * (1.0 - strength) + frosted as f32 * strength).round() as u8
+                };
             }
         }
     }
@@ -616,8 +633,10 @@ pub fn cart_face_with(cart: &Cart, art: Option<Vec<u8>>) -> CartFace {
         None => generated_label(&s, &label_text(cart)),
     };
     // The plastic as a cart with no label has it, for the edges laid back
-    // over a real label.
-    let bare = scanned.then(|| shell_face_of(&s, &shell_for(cart), true).rgba);
+    // over a real label (and on PSX, always, to keep the annular disc mask
+    // and hollow center spindle hole intact).
+    let bare = (scanned || s.body == Body::Home(HomeMould::Psx))
+        .then(|| shell_face_of(&s, &shell_for(cart), true).rgba);
     paste_label(&s, &mut face, &label);
     if let Body::Home(_) = s.body {
         shade_label_well(&s, &mut face);
@@ -629,17 +648,60 @@ pub fn cart_face_with(cart: &Cart, art: Option<Vec<u8>>) -> CartFace {
     face
 }
 
+/// Write a game's handwritten title onto `s`'s well, sampling the plastic
+/// colour from a printable point (on PSX discs, the upper printable arc above
+/// the hollow center spindle hole) and clipping any stray strokes to the
+/// annular printable ring on PSX.
+fn write_hand_label(
+    s: &Spec,
+    font: &crate::hand::Hand,
+    face: &CartFace,
+    cart: &Cart,
+) -> crate::hand::Written {
+    let (lx, ly, lw, lh) = s.label;
+    let (tx, ty, tw, th) = (px(lx), px(ly), px(lw), px(lh));
+    let fw = px(s.w);
+    let psx = s.body == Body::Home(HomeMould::Psx);
+    let sample_y = if psx { ty + th / 5 } else { ty + th / 2 };
+    let c = ((sample_y * fw + tx + tw / 2) * 4) as usize;
+    let recess = [face.rgba[c], face.rgba[c + 1], face.rgba[c + 2]];
+    let mut written = if psx {
+        let (w_f, h_f) = (tw as f32, th as f32);
+        // Upper printable arc above the mirror hub and hollow spindle hole.
+        font.write_in(
+            &label_text(cart),
+            &cart.stem,
+            tw,
+            th,
+            recess,
+            (w_f * 0.185, h_f * 0.12, w_f * 0.63, h_f * 0.175),
+            false,
+        )
+    } else {
+        font.write(&label_text(cart), &cart.stem, tw, th, recess)
+    };
+    if psx {
+        let k = density::scale();
+        let (wl, hl) = (lw as f32, lh as f32);
+        for y in 0..th {
+            for x in 0..tw {
+                let cover = label_frame(HomeMould::Psx, x as f32 / k, y as f32 / k, wl, hl);
+                if cover > 0.0 {
+                    let i = (y * tw + x) as usize;
+                    written.ink[i] = (written.ink[i] as f32 * (1.0 - cover)).round() as u8;
+                }
+            }
+        }
+    }
+    written
+}
+
 /// No label art: the title by hand on the bare plastic (slot. original
 /// 1.16), in black or white marker by the plastic's colour.
 fn handwritten(s: &Spec, cart: &Cart) -> Option<CartFace> {
     let font = crate::hand::hand_font()?;
     let mut face = shell_face_of(s, &shell_for(cart), true);
-    let (lx, ly, lw, lh) = s.label;
-    let (tx, ty, tw, th) = (px(lx), px(ly), px(lw), px(lh));
-    let fw = px(s.w);
-    let c = (((ty + th / 2) * fw + tx + tw / 2) * 4) as usize;
-    let recess = [face.rgba[c], face.rgba[c + 1], face.rgba[c + 2]];
-    let written = font.write(&label_text(cart), &cart.stem, tw, th, recess);
+    let written = write_hand_label(s, font, &face, cart);
     paste_ink(s, &mut face, written.colour, &written.ink);
     if let Body::Home(_) = s.body {
         shade_label_well(s, &mut face);
@@ -657,13 +719,32 @@ fn paste_ink(s: &Spec, face: &mut CartFace, colour: [u8; 3], coverage: &[u8]) {
 
 /// Ink (straight RGBA at the well's texels) onto the bare plastic.
 fn paste_written(s: &Spec, face: &mut CartFace, ink: &[u8]) {
-    paste_label(s, face, ink);
-    let (lx, ly, lw, lh) = s.label;
-    let (lx, ly, lw, lh) = (px(lx), px(ly), px(lw), px(lh));
+    let (lx_l, ly_l, lw_l, lh_l) = s.label;
+    let (lx, ly, lw, lh) = (px(lx_l), px(ly_l), px(lw_l), px(lh_l));
     let (fw, fh) = (px(s.w), px(s.h));
     if ink.len() < (lw * lh * 4) as usize {
         return;
     }
+    let masked;
+    let ink = if s.body == Body::Home(HomeMould::Psx) {
+        let k = density::scale();
+        let (wl, hl) = (lw_l as f32, lh_l as f32);
+        let mut buf = ink.to_vec();
+        for y in 0..lh {
+            for x in 0..lw {
+                let cover = label_frame(HomeMould::Psx, x as f32 / k, y as f32 / k, wl, hl);
+                if cover > 0.0 {
+                    let a = ((y * lw + x) * 4 + 3) as usize;
+                    buf[a] = (buf[a] as f32 * (1.0 - cover)).round() as u8;
+                }
+            }
+        }
+        masked = buf;
+        masked.as_slice()
+    } else {
+        ink
+    };
+    paste_label(s, face, ink);
     for y in 0..lh.min(fh.saturating_sub(ly)) {
         for x in 0..lw.min(fw.saturating_sub(lx)) {
             let a = ink[((y * lw + x) * 4 + 3) as usize] as u32;
@@ -686,16 +767,13 @@ fn mostly_clear(rgba: &[u8]) -> bool {
 /// printed label when the hand can't be loaded).
 pub fn handwritten_label_art(cart: &Cart) -> (Vec<u8>, u32, u32) {
     let s = spec(shape_of(cart));
-    let (lx, ly, lw, lh) = s.label;
-    let (tx, ty, tw, th) = (px(lx), px(ly), px(lw), px(lh));
+    let (_, _, lw, lh) = s.label;
+    let (tw, th) = (px(lw), px(lh));
     let Some(font) = crate::hand::hand_font() else {
         return (generated_label(&s, &label_text(cart)), tw, th);
     };
     let face = shell_face_of(&s, &shell_for(cart), true);
-    let fw = px(s.w);
-    let c = (((ty + th / 2) * fw + tx + tw / 2) * 4) as usize;
-    let recess = [face.rgba[c], face.rgba[c + 1], face.rgba[c + 2]];
-    let written = font.write(&label_text(cart), &cart.stem, tw, th, recess);
+    let written = write_hand_label(&s, font, &face, cart);
     let rgba = written.ink.iter().flat_map(|a| {
         let ink = written.colour;
         [ink[0], ink[1], ink[2], *a]
@@ -742,14 +820,9 @@ pub struct HandReveal {
 pub fn hand_reveal(cart: &Cart, frames: u32) -> Option<HandReveal> {
     let s = spec(shape_of(cart));
     let font = crate::hand::hand_font()?;
-    let (lx, ly, lw, lh) = s.label;
-    let (tx, ty, tw, th) = (px(lx), px(ly), px(lw), px(lh));
     let blank = bare_face(cart);
     let face = shell_face_of(&s, &shell_for(cart), true);
-    let fw = px(s.w);
-    let c = (((ty + th / 2) * fw + tx + tw / 2) * 4) as usize;
-    let recess = [face.rgba[c], face.rgba[c + 1], face.rgba[c + 2]];
-    let written = font.write(&label_text(cart), &cart.stem, tw, th, recess);
+    let written = write_hand_label(&s, font, &face, cart);
     let colour = written.colour;
     let frames = crate::hand::reveal(&written, frames).into_iter()
         .map(|(cov, pen)| (cov.iter().flat_map(|a| [colour[0], colour[1], colour[2], *a]).collect(), pen))
@@ -760,6 +833,9 @@ pub fn hand_reveal(cart: &Cart, frames: u32) -> Option<HandReveal> {
 /// A home cart's label sits in a well: the well's top and left edges shade
 /// it, as on the support-2D captures.
 fn shade_label_well(s: &Spec, face: &mut CartFace) {
+    if s.body == Body::Home(HomeMould::Psx) {
+        return;
+    }
     let (lx, ly, lw, lh) = s.label;
     let k = density::scale();
     let (x0, y0, x1, y1) = (px(lx), px(ly), px(lx) + px(lw), px(ly) + px(lh));
@@ -819,6 +895,15 @@ fn label_frame(m: HomeMould, x: f32, y: f32, w: f32, h: f32) -> f32 {
             let side = (1.5 - x).max(x - (w - 1.5));
             (y - foot + 0.5).max(side + 0.5).clamp(0.0, 1.0)
         }
+        // PlayStation 1 CD: annular printable ring (r in 55..141 logical px),
+        // keeping the outer disc rim, silver mirror hub, polycarbonate
+        // clamping ring, and hollow center spindle hole uncovered.
+        HomeMould::Psx => {
+            let r = (x - w / 2.0).hypot(y - h / 2.0);
+            let outer = (r - 141.0 + 0.5).clamp(0.0, 1.0);
+            let inner = (55.0 - r + 0.5).clamp(0.0, 1.0);
+            outer.max(inner)
+        }
         _ => 0.0,
     }
 }
@@ -838,15 +923,20 @@ fn frame_over_label(s: &Spec, m: HomeMould, face: &mut CartFace, bare: &[u8]) {
         for x in x0..x1.min(fw) {
             let (fx, fy) = ((x - x0) as f32 / k, (y - y0) as f32 / k);
             let cover = label_frame(m, fx, fy, w, h);
-            // The label's shade just inside the plastic's edge.
-            let near = (0..=6)
-                .map(|step| label_frame(m, fx, fy - step as f32 * 0.5, w, h)
-                    .max(label_frame(m, fx - step as f32 * 0.5, fy, w, h))
-                    .max(label_frame(m, fx + step as f32 * 0.5, fy, w, h)))
-                .enumerate()
-                .find(|(_, c)| *c > 0.5)
-                .map(|(step, _)| 0.30 * (1.0 - step as f32 / 7.0))
-                .unwrap_or(0.0);
+            // The label's shade just inside the plastic's edge (skipped for
+            // PSX, whose disc label is printed flush rather than recessed).
+            let near = if m == HomeMould::Psx {
+                0.0
+            } else {
+                (0..=6)
+                    .map(|step| label_frame(m, fx, fy - step as f32 * 0.5, w, h)
+                        .max(label_frame(m, fx - step as f32 * 0.5, fy, w, h))
+                        .max(label_frame(m, fx + step as f32 * 0.5, fy, w, h)))
+                    .enumerate()
+                    .find(|(_, c)| *c > 0.5)
+                    .map(|(step, _)| 0.30 * (1.0 - step as f32 / 7.0))
+                    .unwrap_or(0.0)
+            };
             let i = ((y * fw + x) * 4) as usize;
             if cover <= 0.0 {
                 if near > 0.0 {

@@ -384,6 +384,18 @@ const PCE_SWATCHES: &[Swatch] = &[
     swatch("HuCard white", [236, 234, 225], Finish::Solid),
 ];
 
+/// PlayStation 1 CD finishes for Cart Studio.
+const PSX_SWATCHES: &[Swatch] = &[
+    swatch("Classic PS1 Black", [24, 24, 28], Finish::Solid),
+    swatch("Silver CD-R", [192, 198, 206], Finish::Solid),
+    swatch("Platinum Grey", [152, 155, 162], Finish::Solid),
+    swatch("White Printable", [232, 232, 234], Finish::Solid),
+    swatch("Gold Master", [204, 170, 74], Finish::Solid),
+    swatch("Indigo", [48, 64, 148], Finish::Solid),
+    swatch("Crimson", [176, 32, 46], Finish::Solid),
+    swatch("Clear", [216, 222, 230], Finish::Translucent),
+];
+
 /// The Android cart's plastics (the kit's, 2026-12-10).
 const ANDROID_SWATCHES: &[Swatch] = &[
     swatch("Graphite", [54, 57, 65], Finish::Translucent),
@@ -425,8 +437,7 @@ pub fn system_swatches(platform: Platform) -> &'static [Swatch] {
         Platform::Pico8 => PICO8_SWATCHES,
         Platform::NeoGeo => NEOGEO_SWATCHES,
         Platform::Pce => PCE_SWATCHES,
-        // Placeholder until PSX swatches land.
-        Platform::Psx => NES_SWATCHES,
+        Platform::Psx => PSX_SWATCHES,
         Platform::Android => ANDROID_SWATCHES,
     }
 }

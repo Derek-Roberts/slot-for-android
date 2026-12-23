@@ -25,6 +25,7 @@ consoles.pico8 = { ground = "#343438", pill = "#54545a", shelf = "#fff1e8" }
 consoles.neo_geo = { ground = "#242426", pill = "#46464a", shelf = "#333236" }
 consoles.pc_engine = { ground = "#e2dfd6", pill = "#f4f2ec", ink = "#1c1c20", shelf = "#f2e2ca" }
 consoles.android = { ground = "#2b2e35", pill = "#4b4f5a", shelf = "#d9f2e3" }
+consoles.playstation = { ground = "#b8babf", pill = "#d4d6db", ink = "#1c1c20", shelf = "#ced4dc" }
 
 # Each shelf's Default wallpaper: its drawing's ground, and its lines.
 shelves.GBA = { ground = "#c4c6e4", line = "#9193b6" }
@@ -42,6 +43,7 @@ shelves.POKEMINI = { ground = "#d7dfaf", line = "#a2af79" }
 shelves.PICO8 = { ground = "#ecd6c8", line = "#bea092" }
 shelves.NEOGEO = { ground = "#333236", line = "#b99c71" }
 shelves.PCE = { ground = "#f2e2ca", line = "#9d7b57" }
+shelves.PSX = { ground = "#ced4dc", line = "#8d97a8" }
 shelves.ANDROID = { ground = "#d7eadf", line = "#97b8a5" }
 shelves.Recents = { ground = "#d3d8df", line = "#9ba4b1" }
 shelves.Favorites = { ground = "#e5d7ba", line = "#b4a17d" }

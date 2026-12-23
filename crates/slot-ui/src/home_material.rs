@@ -11,7 +11,7 @@ pub(crate) fn refined(m: HomeMould) -> bool {
     use HomeMould::*;
     matches!(m, NeoGeoPocket | WonderSwan | WonderSwanColor | GameGear | MasterSystem
         | Lynx | PokemonMini | MasterSystemJp | MasterSystemCard | GameGearCodemasters
-        | NeoGeo | Pce)
+        | NeoGeo | Pce | Psx)
 }
 
 /// The moulds whose master is a photo of black or white plastic, recalibrated
@@ -134,6 +134,9 @@ pub(crate) fn plastic_at(m: HomeMould, x: f32, y: f32) -> bool {
         HomeMould::MasterSystemCard => y < 330.0,
         // The HuCard's black panel and its contacts are no plastic.
         HomeMould::Pce => !(8.0..304.0).contains(&x) || !(337.0..483.0).contains(&y),
+        // Keep glitter flecks on the disc's printable surface, off the clear
+        // clamping hub and silver mirror ring.
+        HomeMould::Psx => (x - 156.0).hypot(y - 156.0) >= 55.0,
         HomeMould::PokemonMini => !mini_screw(x, y),
         _ => true,
     }

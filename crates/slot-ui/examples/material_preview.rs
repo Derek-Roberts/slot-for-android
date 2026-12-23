@@ -26,6 +26,7 @@ fn main() {
         ("gg", GameGear), ("sms", MasterSystem), ("lynx", Lynx),
         ("pokemini", PokemonMini), ("sms_jp", MasterSystemJp),
         ("sms_card", MasterSystemCard), ("gg_codemasters", GameGearCodemasters),
+        ("psx", Psx),
     ];
     use ShellFinish::*;
     let variants = [

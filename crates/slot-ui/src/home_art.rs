@@ -25,6 +25,7 @@ pub enum HomeSystem {
     Pico8,
     NeoGeo,
     Pce,
+    Psx,
     Android,
 }
 
@@ -66,6 +67,9 @@ pub enum HomeMould {
     NeoGeo,
     /// The HuCard: its front lifts off the board but for the contacts.
     Pce,
+    /// PlayStation 1 circular CD (tools/psx-mould): annular label well with a
+    /// hollow center spindle hole. Single core in Phase 1 (never opens).
+    Psx,
     /// slot.'s Android cart (tools/android-mould, 3.5.0): the game's icon
     /// and its name on a band under it, in a translucent shell.
     Android,
@@ -146,7 +150,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 27] = [
+static ARTS: [MouldArt; 28] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -274,6 +278,15 @@ static ARTS: [MouldArt; 27] = [
         Some(include_bytes!("../../../assets/home/pce_silhouette.png")),
         Some(include_bytes!("../../../assets/home/pce_opacity.png")), false,
         Some(include_bytes!("../../../assets/home/pce_lid.png"))),
+    // Drawn by tools/psx-mould/make.py: circular PlayStation 1 CD with a
+    // hollow center spindle hole and an annular printable label ring
+    // (cart::label_frame). Single core in Phase 1 (never opens).
+    art!("psx", 312, (14, 14, 284, 284),
+        [(0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)],
+        (0.0, 0.0, 0.0, 0.0), [24, 24, 28],
+        None,
+        Some(include_bytes!("../../../assets/home/psx_silhouette.png")),
+        Some(include_bytes!("../../../assets/home/psx_opacity.png")), true),
     // Drawn by tools/android-mould/make.py: the label is the game's icon
     // (218x218) and its name on a band under it (34), on the window's whole
     // floor, its corners rounded as the floor's (cart::label_frame). One
@@ -289,7 +302,7 @@ static ARTS: [MouldArt; 27] = [
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 27] = [
+    pub const ALL: [HomeMould; 28] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -316,6 +329,7 @@ impl HomeMould {
         HomeMould::Pico8,
         HomeMould::NeoGeo,
         HomeMould::Pce,
+        HomeMould::Psx,
         HomeMould::Android,
     ];
 
@@ -355,6 +369,7 @@ impl HomeMould {
             HomeMould::Pico8 => HomeSystem::Pico8,
             HomeMould::NeoGeo => HomeSystem::NeoGeo,
             HomeMould::Pce => HomeSystem::Pce,
+            HomeMould::Psx => HomeSystem::Psx,
             HomeMould::Android => HomeSystem::Android,
         }
     }
@@ -365,7 +380,7 @@ impl HomeMould {
             | HomeSystem::MasterSystem | HomeSystem::GameGear
             | HomeSystem::NeoGeoPocket | HomeSystem::WonderSwan
             | HomeSystem::Lynx | HomeSystem::PokemonMini | HomeSystem::Pico8
-            | HomeSystem::NeoGeo | HomeSystem::Pce | HomeSystem::Android)
+            | HomeSystem::NeoGeo | HomeSystem::Pce | HomeSystem::Psx | HomeSystem::Android)
     }
 
     /// The shell a system's carts get when nothing picks another.
@@ -383,6 +398,7 @@ impl HomeMould {
             HomeSystem::Pico8 => HomeMould::Pico8,
             HomeSystem::NeoGeo => HomeMould::NeoGeo,
             HomeSystem::Pce => HomeMould::Pce,
+            HomeSystem::Psx => HomeMould::Psx,
             HomeSystem::Android => HomeMould::Android,
         }
     }
@@ -416,6 +432,7 @@ impl HomeMould {
             HomeMould::Pico8 => "pico8",
             HomeMould::NeoGeo => "neogeo",
             HomeMould::Pce => "pce",
+            HomeMould::Psx => "psx",
             HomeMould::Android => "android",
         }
     }
