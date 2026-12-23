@@ -3823,10 +3823,10 @@ impl Engine {
                 slot_ui::draw_empty_slot_closed(
                     pick_slot_faces(self.slot_faces, self.home_slot_faces, shelf.carts.get(shelf.index)),
                     pick_closer(self.slot_faces, self.home_closers, shelf.carts.get(shelf.index)), &mut commands);
-            } else if let Some(openness) = self.disc_picker_openness() {
+            } else if let Some(openness) = self.disc_picker.as_ref().map(|d| d.picker.openness()) {
                 let t = slot_ui::ease(openness);
                 let dim = 1.0 + (0.614 - 1.0) * t;
-                let span = Some(self.disc_picker_span(shelf, openness));
+                let span = Some(disc_picker_ui::disc_picker_span(shelf, openness));
                 let selected = shelf.carts.get(shelf.index).map(|c| c.stem.as_str());
                 let row_from = commands.len();
                 let grey = cart_ink;

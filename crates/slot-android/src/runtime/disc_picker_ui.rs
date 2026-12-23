@@ -34,23 +34,18 @@ pub(super) struct DiscPickerState {
     burn_strokes: [disc_burn::LabelStrokes; 2],
 }
 
+/// Horizontal screen span covered by the PSX disc picker.
+pub(super) fn disc_picker_span(shelf: &Shelf, openness: f32) -> [f32; 2] {
+    let (rest, scale) = shelf.selected_at();
+    let body = slot_ui::Body::Home(slot_ui::HomeMould::Psx);
+    let cart = slot_ui::shelf_cart_body(body, rest, scale);
+    disc_burn::disc_picker_span(cart, openness, out_w() as f32)
+}
+
 impl Engine {
     /// True when either the standard cartridge picker or the PSX disc picker is open.
     pub(super) fn any_picker_open(&self) -> bool {
         self.picker.is_some() || self.disc_picker.is_some()
-    }
-
-    /// Openness (0..1) of the PSX disc picker when active, for side-cart recession.
-    pub(super) fn disc_picker_openness(&self) -> Option<f32> {
-        self.disc_picker.as_ref().map(|d| d.picker.openness())
-    }
-
-    /// Horizontal screen span covered by the PSX disc picker.
-    pub(super) fn disc_picker_span(&self, shelf: &Shelf, openness: f32) -> [f32; 2] {
-        let (rest, scale) = shelf.selected_at();
-        let body = slot_ui::Body::Home(slot_ui::HomeMould::Psx);
-        let cart = slot_ui::shelf_cart_body(body, rest, scale);
-        disc_burn::disc_picker_span(cart, openness, out_w() as f32)
     }
 
     /// Open the PlayStation 1 Disc-Flip & Cyan Laser-Burn core picker.
