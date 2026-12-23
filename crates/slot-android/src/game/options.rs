@@ -95,11 +95,32 @@ impl GameSession {
         match &self.layouts[port] {
             Some(layout) => ButtonMask(layout.apply(buttons.0, frame)),
             // Without Controls the core gets slot.'s buttons as they are,
-            // but never C or Z: their bits are L2 and R2 to a core.
-            None => pad_buttons(self.full_pad,
-                ButtonMask(buttons.0 & !(crate::controls::bit::C | crate::controls::bit::Z)),
-                turbo, frame),
+            // never leaking C or Z (whose bits are L2 and R2 to a core), and
+            // translating PS1's SLOT_L2 / SLOT_R2 into libretro L2 / R2.
+            None => {
+                let mut raw = buttons.0 & !(crate::controls::bit::C | crate::controls::bit::Z
+                    | crate::controls::bit::SLOT_L2 | crate::controls::bit::SLOT_R2);
+                if self.core_kind == Core::SwanStation {
+                    if buttons.0 & crate::controls::bit::SLOT_L2 != 0 { raw |= ButtonMask::L2; }
+                    if buttons.0 & crate::controls::bit::SLOT_R2 != 0 { raw |= ButtonMask::R2; }
+                }
+                pad_buttons(self.full_pad, ButtonMask(raw), turbo, frame)
+            }
         }
+    }
+
+    /// Number of discs in the active multi-disc playlist (0 or 1 for single-disc/cartridge).
+    pub fn disc_count(&self) -> usize { self.core.disc_count() }
+
+    /// 0-based index of the currently inserted disc.
+    pub fn disc_index(&self) -> usize { self.core.disc_index() }
+
+    /// Display label for disc `index`, if the core exposes one.
+    pub fn disc_label(&self, index: usize) -> Option<String> { self.core.disc_label(index) }
+
+    /// Eject the tray, select disc `index`, and close the tray.
+    pub fn swap_disc(&mut self, index: usize) -> Result<(), String> {
+        self.core.swap_disc(index).map_err(|e| e.to_string())
     }
 
     /// Port 2 as the core gets it on `frame`: turbo and X/Y like port 1.

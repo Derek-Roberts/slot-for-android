@@ -392,7 +392,7 @@ impl Bezel {
             Platform::Pico8 => &Self::PICO8,
             Platform::NeoGeo => &Self::NEOGEO,
             Platform::Pce => &Self::PCE,
-            // Placeholder until PSX bezel/settings land.
+            // PlayStation 1 uses custom overlays when present; no built-in bezel yet.
             Platform::Psx => &[Bezel::None],
             // An Android game draws itself: no overlay.
             Platform::Android => &[Bezel::None],

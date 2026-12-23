@@ -486,11 +486,13 @@ mod tests {
         assert!(pack(Platform::Ngp).is_empty());
         assert!(lookup(Platform::Ngp, &[0], "Metal Slug - 1st Mission (World)").is_empty());
         assert!(pack(Platform::Lynx).is_empty() && pack(Platform::Pokemini).is_empty());
+        // PlayStation 1 uses CustomCheats/PSX/ (no bundled pack).
+        assert!(pack(Platform::Psx).is_empty());
         // An Android game is no ROM: nothing to cheat with.
         assert!(pack(Platform::Android).is_empty());
         for platform in Platform::ALL.into_iter()
             .filter(|p| !matches!(p, Platform::Ngp | Platform::Lynx | Platform::Pokemini | Platform::Pico8
-                | Platform::NeoGeo | Platform::Android)) {
+                | Platform::NeoGeo | Platform::Psx | Platform::Android)) {
             let mut text = String::new();
             flate2::read::ZlibDecoder::new(pack(platform)).read_to_string(&mut text).unwrap();
             assert!(text.starts_with("slot-cheats 1\n"), "{platform:?}");

@@ -7,8 +7,10 @@ impl Engine {
     pub(super) fn game_menu_rows(&self) -> &'static [PauseRow] {
         let linked = self.game.as_ref().is_some_and(GameSession::linked);
         let relaunch = self.game.as_ref().is_some_and(GameSession::requires_relaunch);
-        pause_rows_with(linked, relaunch, self.multiplayer_offered(),
-            self.game.as_ref().map_or(false, |g| core_cheats_offered(self.current_cart_platform(), g.core_kind())))
+        let multi_disc = self.game.as_ref().is_some_and(|g| g.disc_count() > 1);
+        pause_rows_with_disc(linked, relaunch, self.multiplayer_offered(),
+            self.game.as_ref().map_or(false, |g| core_cheats_offered(self.current_cart_platform(), g.core_kind())),
+            multi_disc)
     }
 
     // The Bezel row shows only where an overlay can appear on this panel
@@ -60,11 +62,11 @@ impl Engine {
             (Platform::Pico8,false)=>&[120,124],
             (Platform::Pico8,true)=>&[120,124,90],
             // Neo Geo as the Mega Drive, PC Engine as the SNES (Siham
-            // 2026-11-27): Screen Size unless the panel fits, then Shader.
-            (Platform::NeoGeo|Platform::Pce,false) if fits=>&[124],
-            (Platform::NeoGeo|Platform::Pce,true) if fits=>&[124,90],
-            (Platform::NeoGeo|Platform::Pce,false)=>&[120,124],
-            (Platform::NeoGeo|Platform::Pce,true)=>&[120,124,90],
+            // 2026-11-27), PlayStation 1 as a 4:3 home console.
+            (Platform::NeoGeo|Platform::Pce|Platform::Psx,false) if fits=>&[124],
+            (Platform::NeoGeo|Platform::Pce|Platform::Psx,true) if fits=>&[124,90],
+            (Platform::NeoGeo|Platform::Pce|Platform::Psx,false)=>&[120,124],
+            (Platform::NeoGeo|Platform::Pce|Platform::Psx,true)=>&[120,124,90],
             // An Android game draws its own screen.
             (Platform::Android,_)=>&[],
         }
@@ -124,6 +126,10 @@ impl Engine {
             (Platform::NeoGeo,true)=>&[SCREEN_SIZE_KEY,SHADER_NEOGEO_KEY,BEZEL_NEOGEO_KEY],
             (Platform::Pce,false)=>&[SCREEN_SIZE_KEY,SHADER_PCE_KEY],
             (Platform::Pce,true)=>&[SCREEN_SIZE_KEY,SHADER_PCE_KEY,BEZEL_PCE_KEY],
+            (Platform::Psx,false) if fits=>&[SHADER_PSX_KEY],
+            (Platform::Psx,true) if fits=>&[SHADER_PSX_KEY,BEZEL_PSX_KEY],
+            (Platform::Psx,false)=>&[SCREEN_SIZE_KEY,SHADER_PSX_KEY],
+            (Platform::Psx,true)=>&[SCREEN_SIZE_KEY,SHADER_PSX_KEY,BEZEL_PSX_KEY],
             (Platform::Android,_)=>&[],
         }
     }
@@ -402,11 +408,11 @@ impl Engine {
             (Platform::Pico8,false,false)=>&[118,120,124],
             (Platform::Pico8,false,true)=>&[118,120,124,90],
             // The Neo Geo's core is the file's (FinalBurn Neo a .zip,
-            // Geolith a .neo): no Default Core row (Siham 2026-11-27).
-            (Platform::NeoGeo,true,false)=>&[124],
-            (Platform::NeoGeo,true,true)=>&[124,90],
-            (Platform::NeoGeo,false,false)=>&[120,124],
-            (Platform::NeoGeo,false,true)=>&[120,124,90],
+            // Geolith a .neo); PlayStation 1 has SwanStation only in Phase 1.
+            (Platform::NeoGeo|Platform::Psx,true,false)=>&[124],
+            (Platform::NeoGeo|Platform::Psx,true,true)=>&[124,90],
+            (Platform::NeoGeo|Platform::Psx,false,false)=>&[120,124],
+            (Platform::NeoGeo|Platform::Psx,false,true)=>&[120,124,90],
             (Platform::Pce,true,false)=>&[118,124],
             (Platform::Pce,true,true)=>&[118,124,90],
             (Platform::Pce,false,false)=>&[118,120,124],
@@ -472,6 +478,10 @@ impl Engine {
             (Platform::Pce,true,true)=>&[CORE_PCE_KEY,SHADER_PCE_KEY,BEZEL_PCE_KEY],
             (Platform::Pce,false,false)=>&[CORE_PCE_KEY,SCREEN_SIZE_KEY,SHADER_PCE_KEY],
             (Platform::Pce,false,true)=>&[CORE_PCE_KEY,SCREEN_SIZE_KEY,SHADER_PCE_KEY,BEZEL_PCE_KEY],
+            (Platform::Psx,true,false)=>&[SHADER_PSX_KEY],
+            (Platform::Psx,true,true)=>&[SHADER_PSX_KEY,BEZEL_PSX_KEY],
+            (Platform::Psx,false,false)=>&[SCREEN_SIZE_KEY,SHADER_PSX_KEY],
+            (Platform::Psx,false,true)=>&[SCREEN_SIZE_KEY,SHADER_PSX_KEY,BEZEL_PSX_KEY],
             // No emulator rows: Android runs the game.
             (Platform::Android,_,_)=>&[],
         }

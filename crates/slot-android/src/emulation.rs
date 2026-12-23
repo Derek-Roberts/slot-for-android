@@ -278,6 +278,7 @@ impl EmulationProfile {
             |settings::SHADER_NGP_KEY|settings::SHADER_WS_KEY
             |settings::SHADER_LYNX_KEY|settings::SHADER_POKEMINI_KEY
             |settings::SHADER_PICO8_KEY|settings::SHADER_NEOGEO_KEY|settings::SHADER_PCE_KEY
+            |settings::SHADER_PSX_KEY
                 if platform!=Platform::Gba => {
                 self.screen_shader=Some(view.shader_for(platform));
                 self.screen_custom_shader=Some(view.custom_shader_for(platform)
@@ -285,7 +286,8 @@ impl EmulationProfile {
             }
             2|22|23|24 => self.colour_correction_override=Some(view.colour_for(platform)),
             25..=27|44..=46|settings::BEZEL_SMS_KEY..=settings::BEZEL_POKEMINI_KEY
-            |settings::BEZEL_NEOGEO_KEY|settings::BEZEL_PCE_KEY|settings::BEZEL_PICO8_KEY =>
+            |settings::BEZEL_NEOGEO_KEY|settings::BEZEL_PCE_KEY|settings::BEZEL_PICO8_KEY
+            |settings::BEZEL_PSX_KEY =>
             {
                 self.screen_bezel=Some(view.bezel_for(platform));
                 self.screen_overlay=Some(view.custom_overlay_for(platform)
@@ -308,7 +310,8 @@ impl EmulationProfile {
             60..=65|settings::BLENDING_SMS_KEY|settings::BLENDING_GG_KEY
             |settings::BLENDING_NGP_KEY|settings::BLENDING_WS_KEY
             |settings::BLENDING_LYNX_KEY|settings::BLENDING_POKEMINI_KEY
-            |settings::BLENDING_PICO8_KEY|settings::BLENDING_NEOGEO_KEY|settings::BLENDING_PCE_KEY =>
+            |settings::BLENDING_PICO8_KEY|settings::BLENDING_NEOGEO_KEY|settings::BLENDING_PCE_KEY
+            |settings::BLENDING_PSX_KEY =>
                 self.blending_override=Some(view.blending_for(platform)),
             k if Settings::lcd_effect_platform(k) == Some(platform) =>
                 self.lcd_effect_override=Some(view.lcd_effect_for(platform)),
@@ -979,5 +982,21 @@ mod tests {
         // Another system never stores an upscaler.
         assert!(!EmulationProfile::from_settings(&global)
             .change_visual_and_gameplay(&global, Platform::Gbc, 70, true));
+    }
+
+    #[test]
+    fn playstation_per_game_screen_overrides_follow_psx_keys() {
+        let global = Settings::default();
+        let mut profile = EmulationProfile::from_settings(&global);
+        assert!(profile.change_visual_and_gameplay(&global, Platform::Psx, settings::SHADER_PSX_KEY, true));
+        assert!(profile.change_visual_and_gameplay(&global, Platform::Psx, settings::BLENDING_PSX_KEY, true));
+        assert!(profile.change_visual_and_gameplay(&global, Platform::Psx, settings::VIGNETTE_PSX_KEY, true));
+        assert!(profile.change_visual_and_gameplay(&global, Platform::Psx, settings::CURVATURE_PSX_KEY, true));
+        let mut view = global.clone();
+        profile.apply_visual_and_gameplay(&mut view, Platform::Psx);
+        assert_ne!(view.shader_psx, global.shader_psx);
+        assert_eq!(view.blending_psx, Blending::Mix);
+        assert_ne!(view.crt_look(Platform::Psx, false), 0);
+        assert_ne!(view.crt_look(Platform::Psx, true), 0);
     }
 }

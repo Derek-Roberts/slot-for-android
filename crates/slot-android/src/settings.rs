@@ -55,6 +55,8 @@ pub struct Settings {
     pub shader_neogeo: Shader,
     #[serde(default = "shader_sms_default")]
     pub shader_pce: Shader,
+    #[serde(default = "shader_sms_default")]
+    pub shader_psx: Shader,
     // Retain legacy field for old RC1 Settings.json and old desktop Link code;
     // the three platform fields below are authoritative after migration.
     pub colour_correction_gba: bool,
@@ -85,6 +87,8 @@ pub struct Settings {
     pub bezel_pce: Bezel,
     #[serde(default="bezel_pico8_default")]
     pub bezel_pico8: Bezel,
+    #[serde(default="bezel_none")]
+    pub bezel_psx: Bezel,
     pub gb_palettes: bool, pub gb_palette: u8, pub rewind: bool,
     // Number of historical rewind snapshots restored per 100 ms of game time.
     // Prior Android builds captured 10/s and replayed 10/s (1x). Original
@@ -267,6 +271,12 @@ pub struct Settings {
     pub crt_vignette: [u8; 6],
     #[serde(default)]
     pub crt_curvature: [u8; 6],
+    /// PlayStation 1 Vignette and Curvature (stored separately so existing
+    /// 6-element crt_vignette / crt_curvature arrays deserialize unchanged).
+    #[serde(default)]
+    pub crt_vignette_psx: u8,
+    #[serde(default)]
+    pub crt_curvature_psx: u8,
     /// Optional analogue audio colouring per system. Defaults match Libretro.
     #[serde(default)]
     pub nes_audio_filter: bool,
@@ -359,6 +369,8 @@ pub struct Settings {
     pub blending_neogeo: Blending,
     #[serde(default)]
     pub blending_pce: Blending,
+    #[serde(default)]
+    pub blending_psx: Blending,
     /// LCD Effect of each supported handheld (Systems > [system] > LCD Effect).
     #[serde(default)]
     pub lcd_effect_gba: LcdEffect,
@@ -396,6 +408,7 @@ fn shader_sms_default() -> Shader { Shader::ZfastCrt }
 fn shader_gg_default() -> Shader { Shader::Lcd3x }
 fn shader_ws_default() -> Shader { Shader::Lcd3x }
 fn shader_off() -> Shader { Shader::Off }
+fn bezel_none() -> Bezel { Bezel::None }
 fn blending_ws_default() -> Blending { Blending::Mix }
 /// A 3.0 handheld's LCD shader on a fresh install.
 fn lcd_3_0_default(platform: slot_store::Platform) -> Shader {
@@ -421,6 +434,7 @@ impl Default for Settings {
             shader_ngp: Shader::Lcd3x, shader_ws: Shader::Lcd3x,
             shader_lynx: Shader::Lcd3x, shader_pokemini: Shader::Off, shader_pico8: Shader::Off,
             shader_neogeo: Shader::ZfastCrt, shader_pce: Shader::ZfastCrt,
+            shader_psx: Shader::ZfastCrt,
             colour_correction_gba: false, colour_correction_gb: false,
             colour_correction_gbc: false,
             bezel_gba: Bezel::None, bezel_gbc: Bezel::Default, bezel_gb: Bezel::Default,
@@ -428,6 +442,7 @@ impl Default for Settings {
             bezel_sms: Bezel::WatomskMasterSystem, bezel_gg: Bezel::GameGear, bezel_ngp: Bezel::NgpAuto,
             bezel_ws: Bezel::WsAuto, bezel_lynx: Bezel::Lynx, bezel_pokemini: Bezel::PokemonMini,
             bezel_neogeo: Bezel::NeoGeo, bezel_pce: Bezel::PceAuto, bezel_pico8: Bezel::Pico8Pocket,
+            bezel_psx: Bezel::None,
             gb_palettes: false, gb_palette: 1, rewind: true,
             rewind_speed: 2,
             turbo: true, eject_save: true,
@@ -455,6 +470,7 @@ impl Default for Settings {
             android_slot_press: PRESS_DEFAULT,
             android_hide_recents: false,
             crt_vignette: [0; 6], crt_curvature: [0; 6],
+            crt_vignette_psx: 0, crt_curvature_psx: 0,
             nes_audio_filter: false, md_fm_nuked: false, ws_audio_filter: false,
             gb_palette_twb64: false, gb_overlays_watomsk: false,
             simpletex_gba_colour: false, lcd_3_0: false, lcd3x_3_0: false, side_bars_3_0: false,
@@ -466,6 +482,7 @@ impl Default for Settings {
             blending_lynx: Blending::Off, blending_pokemini: Blending::Off,
             blending_pico8: Blending::Off,
             blending_neogeo: Blending::Off, blending_pce: Blending::Off,
+            blending_psx: Blending::Off,
             lcd_effect_gba: LcdEffect::Off, lcd_effect_gbc: LcdEffect::Off, lcd_effect_gb: LcdEffect::Off,
             lcd_effect_gg: LcdEffect::Off, lcd_effect_ngp: LcdEffect::Off,
             lcd_effect_ws: LcdEffect::Off, lcd_effect_lynx: LcdEffect::Off,
@@ -510,6 +527,7 @@ impl Settings {
             gb_palette_twb64: true,
             gb_overlays_watomsk: true,
             crt_vignette: VIGNETTE_3_2_1,
+            crt_vignette_psx: 15,
             defaults_3_2_1: true,
             simpletex_gba_colour: true,
             lcd_3_0: true,
@@ -846,8 +864,7 @@ impl Settings {
             slot_store::Platform::Pico8=>self.shader_pico8,
             slot_store::Platform::NeoGeo=>self.shader_neogeo,
             slot_store::Platform::Pce=>self.shader_pce,
-            // Placeholder until PSX settings land.
-            slot_store::Platform::Psx=>Shader::Off,
+            slot_store::Platform::Psx=>self.shader_psx,
             // An Android game draws itself: slot. puts no shader on it.
             slot_store::Platform::Android=>Shader::Off,
         }
@@ -869,8 +886,7 @@ impl Settings {
             slot_store::Platform::Pico8=>self.shader_pico8=shader,
             slot_store::Platform::NeoGeo=>self.shader_neogeo=shader,
             slot_store::Platform::Pce=>self.shader_pce=shader,
-            // Placeholder until PSX settings land.
-            slot_store::Platform::Psx=>{},
+            slot_store::Platform::Psx=>self.shader_psx=shader,
             slot_store::Platform::Android=>{}
         }
     }
@@ -879,6 +895,9 @@ impl Settings {
     /// 120 Lynx, 121 Pokemon mini).
     /// A home console's Vignette (`curve` false) or Curvature row key.
     pub fn crt_key(platform: slot_store::Platform, curve: bool) -> Option<usize> {
+        if platform == slot_store::Platform::Psx {
+            return Some(if curve { CURVATURE_PSX_KEY } else { VIGNETTE_PSX_KEY });
+        }
         let at = CRT_PLATFORMS.iter().position(|p| *p == platform)?;
         Some(if curve { CURVATURE_NES_KEY } else { VIGNETTE_NES_KEY } + at)
     }
@@ -888,17 +907,26 @@ impl Settings {
                 let at = key - VIGNETTE_NES_KEY;
                 Some((CRT_PLATFORMS[at % 6], at >= 6))
             }
+            VIGNETTE_PSX_KEY => Some((slot_store::Platform::Psx, false)),
+            CURVATURE_PSX_KEY => Some((slot_store::Platform::Psx, true)),
             _ => None,
         }
     }
     /// Vignette or Curvature's saved code (crt_level reads it).
     pub fn crt_look(&self, platform: slot_store::Platform, curve: bool) -> u8 {
+        if platform == slot_store::Platform::Psx {
+            return (if curve { self.crt_curvature_psx } else { self.crt_vignette_psx }).min(20);
+        }
         let Some(at) = CRT_PLATFORMS.iter().position(|p| *p == platform) else { return 0 };
         (if curve { self.crt_curvature[at] } else { self.crt_vignette[at] }).min(20)
     }
     pub fn set_crt_look(&mut self, platform: slot_store::Platform, curve: bool, value: u8) {
-        let Some(at) = CRT_PLATFORMS.iter().position(|p| *p == platform) else { return };
         let value = value.min(20);
+        if platform == slot_store::Platform::Psx {
+            if curve { self.crt_curvature_psx = value } else { self.crt_vignette_psx = value }
+            return;
+        }
+        let Some(at) = CRT_PLATFORMS.iter().position(|p| *p == platform) else { return };
         if curve { self.crt_curvature[at] = value } else { self.crt_vignette[at] = value }
     }
     pub fn home_shader_key(platform:slot_store::Platform)->Option<usize> {
@@ -915,6 +943,7 @@ impl Settings {
             slot_store::Platform::Pico8=>Some(SHADER_PICO8_KEY),
             slot_store::Platform::NeoGeo=>Some(SHADER_NEOGEO_KEY),
             slot_store::Platform::Pce=>Some(SHADER_PCE_KEY),
+            slot_store::Platform::Psx=>Some(SHADER_PSX_KEY),
             _=>None,
         }
     }
@@ -958,8 +987,7 @@ impl Settings {
             Lynx => BLENDING_LYNX_KEY, Pokemini => BLENDING_POKEMINI_KEY,
             Pico8 => BLENDING_PICO8_KEY,
             NeoGeo => BLENDING_NEOGEO_KEY, Pce => BLENDING_PCE_KEY,
-            // Placeholder until PSX settings land.
-            Psx => usize::MAX,
+            Psx => BLENDING_PSX_KEY,
             // No Frame Blending row: a key no row has.
             Android => usize::MAX }
     }
@@ -979,8 +1007,7 @@ impl Settings {
             Lynx => &mut self.blending_lynx, Pokemini => &mut self.blending_pokemini,
             Pico8 => &mut self.blending_pico8,
             NeoGeo => &mut self.blending_neogeo, Pce => &mut self.blending_pce,
-            // Placeholder until PSX settings land.
-            Psx => &mut self.blending_pico8,
+            Psx => &mut self.blending_psx,
             // Never shown for Android: PICO-8's, which no Android game reads.
             Android => &mut self.blending_pico8,
         }
@@ -1045,8 +1072,7 @@ impl Settings {
             Lynx => self.blending_lynx, Pokemini => self.blending_pokemini,
             Pico8 => self.blending_pico8,
             NeoGeo => self.blending_neogeo, Pce => self.blending_pce,
-            // Placeholder until PSX settings land.
-            Psx => Blending::default(),
+            Psx => self.blending_psx,
             Android => Blending::default(),
         }
     }
@@ -1094,8 +1120,7 @@ impl Settings {
             slot_store::Platform::Pico8=>self.bezel_pico8,
             slot_store::Platform::NeoGeo=>self.bezel_neogeo,
             slot_store::Platform::Pce=>self.bezel_pce,
-            // Placeholder until PSX settings land.
-            slot_store::Platform::Psx=>Bezel::None,
+            slot_store::Platform::Psx=>self.bezel_psx,
             slot_store::Platform::Android=>Bezel::None,
         }
     }
@@ -1116,8 +1141,7 @@ impl Settings {
             slot_store::Platform::Pico8=>self.bezel_pico8=value,
             slot_store::Platform::NeoGeo=>self.bezel_neogeo=value,
             slot_store::Platform::Pce=>self.bezel_pce=value,
-            // Placeholder until PSX settings land.
-            slot_store::Platform::Psx=>{},
+            slot_store::Platform::Psx=>self.bezel_psx=value,
             slot_store::Platform::Android=>{}
         }
     }
@@ -1134,8 +1158,7 @@ impl Settings {
             slot_store::Platform::Pico8=>BEZEL_PICO8_KEY,
             slot_store::Platform::NeoGeo=>BEZEL_NEOGEO_KEY,
             slot_store::Platform::Pce=>BEZEL_PCE_KEY,
-            // Placeholder until PSX settings land.
-            slot_store::Platform::Psx=>usize::MAX,
+            slot_store::Platform::Psx=>BEZEL_PSX_KEY,
             // No Bezel row for Android: a key no row has.
             slot_store::Platform::Android=>usize::MAX,
         }
@@ -1287,7 +1310,7 @@ impl Settings {
             21 => self.step_shader(slot_store::Platform::Gbc,right),
             60..=65 | BLENDING_SMS_KEY | BLENDING_GG_KEY | BLENDING_NGP_KEY | BLENDING_WS_KEY
             | BLENDING_LYNX_KEY | BLENDING_POKEMINI_KEY | BLENDING_PICO8_KEY
-            | BLENDING_NEOGEO_KEY | BLENDING_PCE_KEY => {
+            | BLENDING_NEOGEO_KEY | BLENDING_PCE_KEY | BLENDING_PSX_KEY => {
                 let Some(platform) = Self::blending_platform(key) else { return false };
                 let blending = self.blending_mut(platform);
                 *blending = blending.step(right);
@@ -1329,13 +1352,14 @@ impl Settings {
             WS_AUDIO_FILTER_KEY => self.ws_audio_filter = !self.ws_audio_filter,
             WS_LANGUAGE_KEY => self.ws_language = step_index(self.ws_language, 2, right),
             POKEMINI_SHAKE_KEY => self.pokemini_no_shake = !self.pokemini_no_shake,
-            BEZEL_SMS_KEY..=BEZEL_POKEMINI_KEY | BEZEL_NEOGEO_KEY | BEZEL_PCE_KEY | BEZEL_PICO8_KEY => {
+            BEZEL_SMS_KEY..=BEZEL_POKEMINI_KEY | BEZEL_NEOGEO_KEY | BEZEL_PCE_KEY
+            | BEZEL_PICO8_KEY | BEZEL_PSX_KEY => {
                 let Some(platform) = Self::bezel_platform(key) else { return false };
                 self.step_bezel(platform,right);
             }
             47 | 48 | 49 | SHADER_SMS_KEY | SHADER_GG_KEY | SHADER_NGP_KEY | SHADER_WS_KEY
             | SHADER_LYNX_KEY | SHADER_POKEMINI_KEY | SHADER_PICO8_KEY | SHADER_NEOGEO_KEY
-            | SHADER_PCE_KEY => {
+            | SHADER_PCE_KEY | SHADER_PSX_KEY => {
                 let Some(platform) = Self::shader_platform(key) else { return false };
                 self.step_shader(platform, right);
             }
@@ -1347,7 +1371,7 @@ impl Settings {
             ANDROID_EJECT_KEY => self.android_close_on_eject = !self.android_close_on_eject,
             ANDROID_RECENTS_KEY => self.android_hide_recents = !self.android_hide_recents,
             ANDROID_PRESS_KEY => self.android_slot_press = step_android_press(self.android_press(false), right, true),
-            VIGNETTE_NES_KEY..=CURVATURE_PCE_KEY => {
+            VIGNETTE_NES_KEY..=CURVATURE_PCE_KEY | VIGNETTE_PSX_KEY | CURVATURE_PSX_KEY => {
                 let Some((platform, curve)) = Self::crt_platform(key) else { return false };
                 let next = step_crt_level(crt_level(self.crt_look(platform, curve)), right);
                 self.set_crt_look(platform, curve, crt_code(next));
@@ -1501,6 +1525,14 @@ pub const ANDROID_RECENTS_KEY: usize = 185;
 /// Slot Cap Press (3.5.0-rc1), on the handhelds with a slot cap; their Slot
 /// Cap Hold is On Eject's key.
 pub const ANDROID_PRESS_KEY: usize = 186;
+/// PlayStation 1 settings keys: Default Core (reserved for Phase 2), Shader,
+/// Frame Blending, Bezel (custom overlays), Vignette, Curvature.
+pub const CORE_PSX_KEY: usize = 187;
+pub const SHADER_PSX_KEY: usize = 188;
+pub const BLENDING_PSX_KEY: usize = 189;
+pub const BEZEL_PSX_KEY: usize = 190;
+pub const VIGNETTE_PSX_KEY: usize = 191;
+pub const CURVATURE_PSX_KEY: usize = 192;
 /// Slot Cap Press's values (Settings::android_press).
 pub const PRESS_NONE: u8 = 0;
 pub const PRESS_KEEP_OPEN: u8 = 1;

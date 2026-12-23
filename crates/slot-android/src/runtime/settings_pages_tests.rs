@@ -87,6 +87,24 @@ fn a_paused_game_offers_only_what_its_core_does() {
     // The Neo Geo's: FinalBurn Neo's own files, none with Geolith (3.2.2).
     assert!(core_cheats_offered(Platform::NeoGeo, Core::FbNeo));
     assert!(!core_cheats_offered(Platform::NeoGeo, Core::Geolith));
+    // PlayStation 1: no Run-Ahead, Rumble offered, no Multiplayer, Cheats offered,
+    // Disc Swap shown only for multi-disc playlists, and L2/R2 route to PS1 bits.
+    assert!(!pause_emulation_page(Some(Core::SwanStation), Platform::Psx, false, false).0.contains(&55));
+    assert!(!pause_emulation_page(None, Platform::Psx, false, false).0.contains(&55));
+    assert!(pause_gameplay_page(Some(Core::SwanStation), Platform::Psx).0.contains(&30));
+    assert!(!multiplayer_offered(Platform::Psx));
+    assert!(!core_has_multiplayer(Core::SwanStation));
+    assert!(cheats_offered(Platform::Psx));
+    assert!(core_cheats_offered(Platform::Psx, Core::SwanStation));
+    let single_disc = pause_rows_with_disc(false, false, false, true, false);
+    let multi_disc = pause_rows_with_disc(false, false, false, true, true);
+    assert!(!single_disc.contains(&PauseRow::DiscSwap));
+    assert!(multi_disc.contains(&PauseRow::DiscSwap));
+    assert_eq!(MENU_TEXT[pause_row_text(PauseRow::DiscSwap, false)], "Disc Swap");
+    assert_eq!(controls_for(Platform::Psx, 104), crate::controls::bit::SLOT_L2);
+    assert_eq!(controls_for(Platform::Psx, 105), crate::controls::bit::SLOT_R2);
+    assert_eq!(controls_for(Platform::Gba, 104), 0);
+    assert_eq!(controls_for(Platform::Gba, 105), 0);
 }
 
 #[test]

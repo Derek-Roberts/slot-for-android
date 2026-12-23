@@ -133,6 +133,7 @@ impl Engine {
             Platform::Lynx => "lynx", Platform::Pokemini => "pokemini",
             Platform::Pico8 => "pico8",
             Platform::NeoGeo => "neogeo", Platform::Pce => "pce",
+            Platform::Psx => "psx",
             Platform::Android => "android",
         }
     }
@@ -250,6 +251,9 @@ impl Engine {
                 return true;
             }
             if code == 109 { self.slot_bit(ButtonMask::SELECT, false); return true; }
+            if self.current_cart_platform() == Platform::Psx && matches!(code, 104 | 105) {
+                return false;
+            }
             return matches!(code, 104..=107);
         }
         if !matches!(self.overlay, ShelfOverlay::None) { return false; }
@@ -259,8 +263,19 @@ impl Engine {
             self.hk_forwarded = false;
             return true;
         }
+        let is_psx = self.current_cart_platform() == Platform::Psx;
         let boktai = self.game.as_ref().is_some_and(GameSession::dial);
-        let action = self.controls.hotkeys.action_for(self.hk_mod_down, code, boktai)
+        // On PlayStation 1, bare L2/R2 belong to the PS1 pad; Hotkey + L2/R2
+        // drive Rewind and Fast Forward.
+        let action = if is_psx && matches!(code, 104 | 105) {
+            if self.hk_mod_down {
+                Some(if code == 104 { Action::Rewind } else { Action::FastForward })
+            } else {
+                None
+            }
+        } else {
+            self.controls.hotkeys.action_for(self.hk_mod_down, code, boktai)
+        }
             // A+B+START+SELECT is the Game Boy soft reset: leave it to the game.
             .filter(|a| !(*a == Action::SaveEject && self.buttons & (ButtonMask::A | ButtonMask::B) != 0));
         if let Some(action) = action {
@@ -281,7 +296,8 @@ impl Engine {
         // Another Hotkey Button: SELECT that is no hotkey's (START + SELECT
         // can be one, #158) is only the game's button.
         if code == 109 { self.slot_bit(ButtonMask::SELECT, true); return true; }
-        // L2, R2, L3 and R3 are slot.'s keys, never a game's.
+        // On PlayStation 1, bare L2/R2 reach the game; elsewhere L2/R2/L3/R3 are slot.'s.
+        if is_psx && matches!(code, 104 | 105) { return false; }
         matches!(code, 104..=107)
     }
 
@@ -464,8 +480,9 @@ impl Engine {
                 }
                 let ShelfOverlay::LayoutPort { platform, game, .. } = self.overlay else { return };
                 // The key as slot. reads it (Settings > Controls), then its
-                // joypad bit: L2, R2, L3 and R3 are slot.'s, not the game's.
-                let slot = self.controls.slot_code(fp, code, false).map_or(0, controls_mask);
+                // joypad bit: L2 and R2 are playable on PlayStation 1.
+                let slot = self.controls.slot_code(fp, code, false)
+                    .map_or(0, |k| controls_for(platform, k));
                 if slot == 0 {
                     set_message("This button can't play in games.".into());
                     return;
@@ -523,14 +540,14 @@ impl Engine {
     }
 
     fn press_port2(&mut self, slot: i32) {
-        let mask = controls_mask(slot);
+        let mask = controls_for(self.current_cart_platform(), slot);
         self.buttons2 |= mask;
         self.unseen2 |= mask;
         self.held_releases2 &= !mask;
     }
 
     fn release_port2(&mut self, slot: i32) {
-        let mask = controls_mask(slot);
+        let mask = controls_for(self.current_cart_platform(), slot);
         if self.unseen2 & mask != 0 { self.held_releases2 |= mask; }
         else { self.buttons2 &= !mask; }
     }

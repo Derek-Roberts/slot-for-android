@@ -377,6 +377,26 @@ impl Engine {
                             self.states_from_menu=true;
                             self.open_polaroids();
                         }
+                        Some(PauseRow::DiscSwap) if !linked && !relaunch => {
+                            if let Some(game) = self.game.as_mut() {
+                                let count = game.disc_count();
+                                if count > 1 {
+                                    let next = (game.disc_index() + 1) % count;
+                                    match game.swap_disc(next) {
+                                        Ok(()) => {
+                                            let msg = match game.disc_label(next) {
+                                                Some(label) if !label.trim().is_empty() =>
+                                                    format!("Disc {} of {} inserted ({})", next + 1, count, label.trim()),
+                                                _ => format!("Disc {} inserted", next + 1),
+                                            };
+                                            set_message(msg);
+                                            self.overlay = ShelfOverlay::None;
+                                        }
+                                        Err(err) => set_error_message("Couldn't swap disc.", &err),
+                                    }
+                                }
+                            }
+                        }
                         Some(PauseRow::Multiplayer) => {
                             self.link_entry = LinkEntry::GameMenu;
                             if linked {
@@ -395,6 +415,28 @@ impl Engine {
                             self.overlay = ShelfOverlay::PauseSettings { row: 0 },
                         _ => {}
                     },
+                    21 | 22 if !linked && !relaunch
+                        && self.game_menu_rows().get(row).copied() == Some(PauseRow::DiscSwap) =>
+                    {
+                        if let Some(game) = self.game.as_mut() {
+                            let count = game.disc_count();
+                            if count > 1 {
+                                let cur = game.disc_index();
+                                let next = if code == 21 { (cur + count - 1) % count } else { (cur + 1) % count };
+                                match game.swap_disc(next) {
+                                    Ok(()) => {
+                                        let msg = match game.disc_label(next) {
+                                            Some(label) if !label.trim().is_empty() =>
+                                                format!("Disc {} of {} inserted ({})", next + 1, count, label.trim()),
+                                            _ => format!("Disc {} inserted", next + 1),
+                                        };
+                                        set_message(msg);
+                                    }
+                                    Err(err) => set_error_message("Couldn't swap disc.", &err),
+                                }
+                            }
+                        }
+                    }
                     97 => if !relaunch {
                         self.overlay = ShelfOverlay::None
                     } else { set_message("Eject the cartridge to play solo.".into()); },
@@ -552,11 +594,11 @@ impl Engine {
             }
             return;
         }
-        if code == 104 {
+        if code == 104 && self.current_cart_platform() != Platform::Psx {
             self.rewind_key(pressed);
             return;
         }
-        if code == 105 {
+        if code == 105 && self.current_cart_platform() != Platform::Psx {
             self.fast_forward_key(pressed);
             return;
         }
@@ -580,7 +622,7 @@ impl Engine {
             let role = match session {
                 Some(game) if game.has_layouts() =>
                     if cz_key { game.cz_role() } else { game.shoulder_role() },
-                _ if !cz_key && !matches!(platform, Platform::Gba | Platform::Snes | Platform::Md) =>
+                _ if !cz_key && !matches!(platform, Platform::Gba | Platform::Snes | Platform::Md | Platform::Psx) =>
                     Some(Role::ScreenSize),
                 _ => None,
             };
@@ -607,7 +649,7 @@ impl Engine {
                 return;
             }
         }
-        let mask = controls(code);
+        let mask = controls_for(self.current_cart_platform(), code);
         if pressed {
             self.buttons |= mask;
             self.unseen_presses |= mask;

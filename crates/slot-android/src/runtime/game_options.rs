@@ -941,6 +941,7 @@ impl Engine {
             |crate::settings::SHADER_SMS_KEY..=crate::settings::BEZEL_POKEMINI_KEY
             |crate::settings::SHADER_NEOGEO_KEY..=crate::settings::BEZEL_PCE_KEY
             |crate::settings::BEZEL_PICO8_KEY
+            |crate::settings::SHADER_PSX_KEY..=crate::settings::CURVATURE_PSX_KEY
             |crate::settings::VIGNETTE_NES_KEY..=crate::settings::CURVATURE_PCE_KEY)
             && Settings::lcd_effect_platform(key) != Some(platform)) {
             set_message("Not available during Multiplayer.".into());
@@ -985,7 +986,7 @@ impl Engine {
             crate::settings::SHADER_SMS_KEY|crate::settings::SHADER_GG_KEY
             |crate::settings::SHADER_NGP_KEY|crate::settings::SHADER_WS_KEY
             |crate::settings::SHADER_LYNX_KEY|crate::settings::SHADER_POKEMINI_KEY
-            |crate::settings::SHADER_PICO8_KEY|SHADER_NEOGEO_KEY|SHADER_PCE_KEY)
+            |crate::settings::SHADER_PICO8_KEY|SHADER_NEOGEO_KEY|SHADER_PCE_KEY|SHADER_PSX_KEY)
             || Settings::crt_platform(key).is_some() {
             self.apply_game_look();
         }

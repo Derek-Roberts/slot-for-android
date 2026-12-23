@@ -267,10 +267,10 @@ pub fn home_mode_choices(platform: Platform, aspect: f32, frame: (u32, u32), squ
 }
 
 /// The consoles a television showed: the Neo Geo as the Mega Drive, the
-/// PC Engine as the Super Nintendo (3.2.0).
+/// PC Engine as the Super Nintendo (3.2.0), and PlayStation 1 as 4:3.
 pub fn home_console(platform: Platform) -> bool {
     matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Sms
-        | Platform::NeoGeo | Platform::Pce)
+        | Platform::NeoGeo | Platform::Pce | Platform::Psx)
 }
 
 /// Representative gameplay geometry for the system settings, before a core
@@ -341,9 +341,11 @@ pub fn game_default_mode(platform: Platform, panel: (u32, u32), square: bool,
             VideoMode::Aspect
         } else { VideoMode::Actual };
     }
-    // Neo Geo games start at Original Ratio, the screen's full height
-    // (Siham 2026-11-28).
-    if !home_console(platform) || platform == Platform::NeoGeo { return VideoMode::Aspect; }
+    // Neo Geo and PlayStation 1 games start at Original Ratio (4:3), keeping
+    // the full height steady across resolution switches.
+    if !home_console(platform) || matches!(platform, Platform::NeoGeo | Platform::Psx) {
+        return VideoMode::Aspect;
+    }
     let mut frame = if frame.0 == 0 || frame.1 == 0 {
         default_frame(platform, square)
     } else { frame };
@@ -432,7 +434,7 @@ pub fn home_aspect(platform: Platform, core: f32, frame: (u32, u32), square: boo
         // 8 columns each side cut (Geolith is given all 320).
         Platform::NeoGeo if (288..320).contains(&frame.0) => 4.0 / 3.0 * frame.0 as f32 / 320.0,
         Platform::Nes | Platform::Snes | Platform::Md | Platform::Sms
-        | Platform::NeoGeo | Platform::Pce if !square => 4.0 / 3.0,
+        | Platform::NeoGeo | Platform::Pce | Platform::Psx if !square => 4.0 / 3.0,
         Platform::Md | Platform::Sms => square_shape(platform, frame),
         // NES, SNES and PC Engine square pixels: the frame's own shape, as
         // home_fit draws it (8:7 for 256x224), whatever the core reports
@@ -455,7 +457,7 @@ pub fn home_aspect(platform: Platform, core: f32, frame: (u32, u32), square: boo
 pub fn crop_limit(platform: Platform) -> f32 {
     match platform {
         Platform::Nes | Platform::Snes | Platform::Md | Platform::Sms
-        | Platform::NeoGeo | Platform::Pce => 8.0,
+        | Platform::NeoGeo | Platform::Pce | Platform::Psx => 8.0,
         _ => 4.0,
     }
 }
@@ -465,7 +467,7 @@ pub fn crop_limit(platform: Platform) -> f32 {
 pub fn logical_frame(platform: Platform, frame: (u32, u32)) -> (u32, u32) {
     match platform {
         Platform::Pokemini => platform.picture(),
-        Platform::Snes => (if frame.0 >= 400 { frame.0 / 2 } else { frame.0 },
+        Platform::Snes | Platform::Psx => (if frame.0 >= 400 { frame.0 / 2 } else { frame.0 },
             if frame.1 >= 400 { frame.1 / 2 } else { frame.1 }),
         // The PC Engine's 512-wide modes: two samples a dot.
         Platform::Pce => (if frame.0 >= 400 { frame.0 / 2 } else { frame.0 }, frame.1),
@@ -746,7 +748,7 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
         Platform::Gg | Platform::Ngp | Platform::Ws | Platform::Lynx | Platform::Pokemini => None,
         // PICO-8's own overlays, above.
         Platform::Pico8 => None,
-        // Placeholder until PSX video/bezel config lands.
+        // PlayStation 1 uses custom overlays when present; no built-in bezel yet.
         Platform::Psx => None,
         // An Android game draws itself.
         Platform::Android => None,
@@ -810,7 +812,6 @@ pub fn builtin_bezel_offered(platform: Platform, panel: (u32, u32)) -> bool {
         // PICO-8 always plays in Integer: bars of 8% beside that picture.
         Platform::Pico8 => own_place(1.0, platform.picture(), VideoMode::Actual, panel,
             crop_limit(platform)).is_some(),
-        // Placeholder until PSX video/bezel config lands.
         Platform::Psx => false,
         Platform::Android => false,
     }
@@ -1574,5 +1575,18 @@ fn a_pc_engine_game_starts_at_what_settings_systems_shows() {
             assert_eq!(game_default_mode(Platform::Pce, panel, square, frame).at_launch(Platform::Pce, panel),
                 shown, "{panel:?} {core:?}");
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn playstation_starts_at_four_by_three_and_halves_interlaced_frames() {
+    assert!(home_console(Platform::Psx));
+    assert_eq!(crop_limit(Platform::Psx), 8.0);
+    assert_eq!(logical_frame(Platform::Psx, (640, 480)), (320, 240));
+    assert_eq!(logical_frame(Platform::Psx, (320, 240)), (320, 240));
+    assert!((home_aspect(Platform::Psx, 1.0, (320, 240), false) - 4.0 / 3.0).abs() < 1e-4);
+    for panel in [(960, 640), (1920, 1080), (1240, 1080), (720, 720)] {
+        assert_eq!(default_mode(Platform::Psx, panel), VideoMode::Aspect, "{panel:?}");
     }
 }

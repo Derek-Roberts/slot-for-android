@@ -2,6 +2,46 @@
 //! solo or linked.
 use super::*;
 
+/// Recognized PlayStation 1 BIOS filenames in storage/BIOS/ (512 KiB each).
+pub(crate) const PSX_BIOS_FILES: [&str; 5] = [
+    "scph5501.bin", "scph5500.bin", "scph5502.bin", "scph1001.bin", "psxonpsp660.bin",
+];
+
+/// Returns true when at least one recognized PS1 BIOS file is staged in `bios`.
+pub(crate) fn psx_bios_present(bios: &Path) -> bool {
+    PSX_BIOS_FILES.iter().any(|name| bios.join(name).is_file())
+}
+
+/// Core options applied to SwanStation before `retro_load_game` (Software GPU
+/// for RetroAchievements and CRT shaders, Libretro Memory Card 1 for .srm
+/// saves, DualShock with digital D-pad + rumble, ARM64 recompiler).
+pub(crate) const SWANSTATION_OPTIONS: [(&str, &str); 10] = [
+    ("swanstation_GPU_Renderer", "Software"),
+    ("swanstation_GPU_ResolutionScale", "1"),
+    ("swanstation_GPU_TrueColor", "false"),
+    ("swanstation_MemoryCards_Card1Type", "Libretro"),
+    ("swanstation_MemoryCards_Card2Type", "None"),
+    ("swanstation_Controller1_Type", "AnalogController"),
+    ("swanstation_Controller1_ForceAnalogOnReset", "false"),
+    ("swanstation_Controller1_AnalogDPadInDigitalMode", "true"),
+    ("swanstation_Controller1_VibrationBias", "8"),
+    ("swanstation_CPU_ExecutionMode", "Recompiler"),
+];
+
+/// Cache identifier extracted from a staged ROM path: single-file carts use
+/// `rom-cache/<hex>.<ext>`, while multi-file PSX sets stage into
+/// `rom-cache/<hex>/<name>.m3u` or `.cue`. Check the parent directory first
+/// for PSX so games with hex-looking filenames (e.g. `D.m3u`, `007.cue`,
+/// `Ace.cue`) still resolve to `<hex>` instead of their filename stem.
+pub(crate) fn cache_id_from_rom_path<'a>(rom: &'a Path, platform: Platform) -> Option<&'a str> {
+    let is_hex = |v: &str| !v.is_empty() && v.bytes().all(|c| c.is_ascii_hexdigit());
+    let from_parent = (platform == Platform::Psx)
+        .then(|| rom.parent().and_then(|p| p.file_name()).and_then(|v| v.to_str()))
+        .flatten()
+        .filter(|v| is_hex(v));
+    from_parent.or_else(|| rom.file_stem().and_then(|v| v.to_str()).filter(|v| is_hex(v)))
+}
+
 impl GameSession {
     pub fn open(rom: &Path, core_file: &Path, storage: &Path,
                 which: Core, platform: Platform, resume_state: bool,
@@ -131,8 +171,7 @@ impl GameSession {
         }
         let root = storage.join("Saves");
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let id = rom.file_stem().and_then(|v| v.to_str())
-            .filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_hexdigit()))
+        let id = cache_id_from_rom_path(rom, platform)
             .ok_or_else(|| "Unsafe ROM cache file name".to_owned())?;
         // The last eject's big state, written off the screen's thread, first
         // when it is this game's.
@@ -249,6 +288,9 @@ impl GameSession {
             && !(which == Core::Geolith && neogeo_system(extras.neogeo_bios, geolith_aes) == "aes") {
             return Err("Neo Geo needs neogeo.zip (BIOS folder or next to the games)".into());
         }
+        if platform == Platform::Psx && !psx_bios_present(&bios) {
+            return Err("PlayStation needs a BIOS file (scph5501.bin, scph5500.bin, scph5502.bin, scph1001.bin, or psxonpsp660.bin) in the BIOS folder".into());
+        }
         // Gambatte decides on the boot ROM in retro_init, before the
         // options below are set.
         let init_options = match which {
@@ -258,6 +300,9 @@ impl GameSession {
                 ("geolith_region".to_string(), geolith_region(extras.neogeo_region).to_string()),
                 ("geolith_palette".to_string(), GEOLITH_PALETTE.to_string()),
             ],
+            Core::SwanStation => SWANSTATION_OPTIONS.iter()
+                .map(|&(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
             _ => Vec::new(),
         };
         // FinalBurn Neo keeps a game's NVRAM (<set>.fs) and memory card
@@ -511,6 +556,11 @@ impl GameSession {
                 // The cart's rumble at RetroArch's level (left unset: 0, none).
                 core.set_option("pokemini_rumble_lv", "10");
             }
+            Core::SwanStation => {
+                for &(key, value) in &SWANSTATION_OPTIONS {
+                    core.set_option(key, value);
+                }
+            }
         }
         // The 3.0 systems' own options from Settings > Systems (sprite
         // limit, language, palettes, the Pokemon mini's LCD).
@@ -522,7 +572,9 @@ impl GameSession {
         // Speculative frames never reach it (including GB/GBC Run-Ahead).
         let console = platform.system().retroachievements;
         // Second-instance Run-Ahead boots its copy from these, solo only.
-        let runahead_secondary_spec = linked_boot.is_none().then(|| crate::runahead_secondary::Spec {
+        // Skip on SwanStation: large ~4-8 MB PS1 states are too heavy for Run-Ahead.
+        let runahead_secondary_spec = (linked_boot.is_none() && which != Core::SwanStation)
+            .then(|| crate::runahead_secondary::Spec {
             core_file: core_file.to_path_buf(),
             system_dir: bios.clone(),
             scratch_dir: storage.join("RunAheadInstance"),
@@ -926,7 +978,7 @@ impl GameSession {
             gambatte_legacy_export, ring,
             rewind: RewindThread::spawn(REWIND_BYTES), rewind_frames: 0,
             frame_count: 0, palette_live, core_kind: which, core_runahead: 0,
-            full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Ws | Platform::NeoGeo),
+            full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Ws | Platform::NeoGeo | Platform::Psx),
             upright: which == Core::BeetleCygne && ws_upright(rom),
             square_listed: crate::square_games::listed(platform, rom),
             colour: colour_cart(platform, rom),
@@ -942,7 +994,8 @@ impl GameSession {
             // after it, so a predicted picture would be stale: no Run-Ahead.
             // The player's own PICO-8: a 33 MB state, none while Splore downloads.
             // fake-08's state holds its Lua heap: too heavy to run ahead for PICO-8's games.
-            runahead_unavailable: matches!(which, Core::Bsnes | Core::Pico8 | Core::Fake08),
+            // SwanStation: multi-megabyte PS1 states make per-frame Run-Ahead unsuitable on handhelds.
+            runahead_unavailable: matches!(which, Core::Bsnes | Core::Pico8 | Core::Fake08 | Core::SwanStation),
             runahead_rollback_failed: false,
             runahead_discard_confirm: false,
             runahead_probe: RunaheadProbe::default(),
@@ -974,5 +1027,86 @@ impl GameSession {
             }
         }
         Ok(session)
+    }
+}
+
+#[cfg(test)]
+mod psx_open_tests {
+    use super::*;
+
+    #[test]
+    fn playstation_requires_a_recognized_bios_and_stages_single_or_multi_disc_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!psx_bios_present(dir.path()));
+        for name in PSX_BIOS_FILES {
+            let file = dir.path().join(name);
+            std::fs::write(&file, b"bios").unwrap();
+            assert!(psx_bios_present(dir.path()), "{name}");
+            std::fs::remove_file(&file).unwrap();
+        }
+        assert!(!psx_bios_present(dir.path()));
+        assert_eq!(
+            cache_id_from_rom_path(Path::new("/cache/rom-cache/0123abcd.chd"), Platform::Psx),
+            Some("0123abcd")
+        );
+        assert_eq!(
+            cache_id_from_rom_path(
+                Path::new("/cache/rom-cache/0123abcd/Final Fantasy VII (USA).m3u"),
+                Platform::Psx
+            ),
+            Some("0123abcd")
+        );
+        // Hex-looking disc stems (D.m3u, 007.cue, Ace.cue) must still use the
+        // staged parent digest directory, never the filename stem.
+        assert_eq!(
+            cache_id_from_rom_path(
+                Path::new("/cache/rom-cache/0123abcd/D.m3u"),
+                Platform::Psx
+            ),
+            Some("0123abcd")
+        );
+        assert_eq!(
+            cache_id_from_rom_path(
+                Path::new("/cache/rom-cache/0123abcd/007.cue"),
+                Platform::Psx
+            ),
+            Some("0123abcd")
+        );
+        assert_eq!(
+            cache_id_from_rom_path(
+                Path::new("/cache/rom-cache/0123abcd/Ace.cue"),
+                Platform::Psx
+            ),
+            Some("0123abcd")
+        );
+        assert_eq!(
+            cache_id_from_rom_path(
+                Path::new("/cache/rom-cache/not-hex/Final Fantasy VII (USA).m3u"),
+                Platform::Psx
+            ),
+            None
+        );
+        assert_eq!(
+            cache_id_from_rom_path(
+                Path::new("/cache/rom-cache/0123abcd/Game.gba"),
+                Platform::Gba
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn swanstation_options_use_software_gpu_libretro_memcard_and_dualshock_rumble() {
+        let opt = |key: &str| SWANSTATION_OPTIONS.iter().find(|&&(k, _)| k == key).map(|&(_, v)| v);
+        assert_eq!(opt("swanstation_GPU_Renderer"), Some("Software"));
+        assert_eq!(opt("swanstation_GPU_ResolutionScale"), Some("1"));
+        assert_eq!(opt("swanstation_GPU_TrueColor"), Some("false"));
+        assert_eq!(opt("swanstation_MemoryCards_Card1Type"), Some("Libretro"));
+        assert_eq!(opt("swanstation_MemoryCards_Card2Type"), Some("None"));
+        assert_eq!(opt("swanstation_Controller1_Type"), Some("AnalogController"));
+        assert_eq!(opt("swanstation_Controller1_ForceAnalogOnReset"), Some("false"));
+        assert_eq!(opt("swanstation_Controller1_AnalogDPadInDigitalMode"), Some("true"));
+        assert_eq!(opt("swanstation_Controller1_VibrationBias"), Some("8"));
+        assert_eq!(opt("swanstation_CPU_ExecutionMode"), Some("Recompiler"));
     }
 }

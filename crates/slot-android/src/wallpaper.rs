@@ -187,10 +187,11 @@ mod tests {
         assert_eq!(for_shelf(&root, 12), None, "PICO-8");
         assert_eq!(for_shelf(&root, 13), None, "Neo Geo");
         assert_eq!(for_shelf(&root, 14), None, "PC Engine");
-        assert_eq!(for_shelf(&root, 15), None, "Android");
-        assert_eq!(for_shelf(&root, 16), None, "Recents");
-        assert_eq!(for_shelf(&root, 17).as_deref(), Some("Favorites.png"));
-        assert_eq!(for_shelf(&root, 18), None);
+        assert_eq!(for_shelf(&root, 15), None, "PlayStation");
+        assert_eq!(for_shelf(&root, 16), None, "Android");
+        assert_eq!(for_shelf(&root, 17), None, "Recents");
+        assert_eq!(for_shelf(&root, 18).as_deref(), Some("Favorites.png"));
+        assert_eq!(for_shelf(&root, 19), None);
         assert_eq!(list(&root), vec!["user.png".to_string()]);
         assert_eq!(shelf_target(1).as_deref(), Some("GB.png"));
         assert_eq!(shelf_target(3).as_deref(), Some("NES.png"));
@@ -202,9 +203,10 @@ mod tests {
         assert_eq!(shelf_target(12).as_deref(), Some("PICO8.png"));
         assert_eq!(shelf_target(13).as_deref(), Some("NEOGEO.png"));
         assert_eq!(shelf_target(14).as_deref(), Some("PCE.png"));
-        assert_eq!(shelf_target(15).as_deref(), Some("ANDROID.png"));
-        assert_eq!(shelf_target(16).as_deref(), Some("Recents.png"));
-        assert_eq!(shelf_target(17).as_deref(), Some("Favorites.png"));
+        assert_eq!(shelf_target(15).as_deref(), Some("PSX.png"));
+        assert_eq!(shelf_target(16).as_deref(), Some("ANDROID.png"));
+        assert_eq!(shelf_target(17).as_deref(), Some("Recents.png"));
+        assert_eq!(shelf_target(18).as_deref(), Some("Favorites.png"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

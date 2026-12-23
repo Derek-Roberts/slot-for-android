@@ -443,7 +443,7 @@ impl Engine {
             | POKEMINI_PALETTE_KEY | POKEMINI_FILTER_KEY | POKEMINI_LCD_MODE_KEY)
             || (SHADER_SMS_KEY..=SHADER_GG_KEY).contains(&key)
             || matches!(key, SHADER_NGP_KEY | SHADER_WS_KEY | SHADER_LYNX_KEY | SHADER_POKEMINI_KEY | SHADER_PICO8_KEY
-                | SHADER_NEOGEO_KEY | SHADER_PCE_KEY)
+                | SHADER_NEOGEO_KEY | SHADER_PCE_KEY | SHADER_PSX_KEY)
     }
 
     pub(super) fn screen_page_sizes(&self) -> bool {

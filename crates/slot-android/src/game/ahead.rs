@@ -37,7 +37,9 @@ impl GameSession {
     pub fn runahead_supported(&self) -> bool {
         // PokeDaisy rebuilds its map past the screen's edges after every
         // state load: never a speculative frame (its redraw is held_redraw).
+        // SwanStation's multi-megabyte PS1 states are too heavy for Run-Ahead.
         self.core_kind != Core::PokeDaisy
+            && self.core_kind != Core::SwanStation
             && !self.mgba_flash_runahead_guard && !self.sma4_runahead_guard
             && !self.in_multiplayer()
             && self.link.is_none() && !self.runahead_unavailable
@@ -54,7 +56,8 @@ impl GameSession {
     pub fn prepare_runahead(&mut self, buttons: u16, turbo: bool, frames: u8) {
         let started = Instant::now();
         self.runahead_video.clear();
-        if frames == 0 || frames > 2 || self.runahead_rollback_failed || self.mgba_flash_runahead_guard ||
+        if frames == 0 || frames > 2 || self.core_kind == Core::SwanStation
+            || self.runahead_rollback_failed || self.mgba_flash_runahead_guard ||
             self.sma4_runahead_guard ||
             self.runahead_unavailable || self.in_multiplayer() { return; }
         if self.prepare_runahead_second_instance(buttons, turbo, frames) { return; }

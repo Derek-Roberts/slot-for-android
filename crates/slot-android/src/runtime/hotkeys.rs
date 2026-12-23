@@ -104,6 +104,12 @@ impl Engine {
         let bit = select_chord_bit(code);
         if !pressed && bit != 0 && self.chord_releases & bit != 0 {
             self.chord_releases &= !bit;
+            // On PlayStation 1, SELECT + L2 / R2 drive held Rewind and Fast
+            // Forward so bare L2 / R2 remain available as PS1 shoulder buttons.
+            if self.current_cart_platform() == Platform::Psx {
+                if code == 104 { self.rewind_key(false); }
+                else if code == 105 { self.fast_forward_key(false); }
+            }
             return true;
         }
         if !pressed || bit == 0 || self.select_down_at.is_none() { return false; }
@@ -112,6 +118,13 @@ impl Engine {
         self.select_tap_frames = 0;
         self.select_forwarded = false;
         self.buttons &= !ButtonMask::SELECT;
+        if self.current_cart_platform() == Platform::Psx && matches!(code, 104 | 105) {
+            if !self.game.as_ref().is_some_and(GameSession::linked) {
+                if code == 104 { self.rewind_key(true); }
+                else { self.fast_forward_key(true); }
+            }
+            return true;
+        }
         // SELECT + Y: the Screen page (Color Correction is on it).
         if code == 100 { self.open_screen_shortcut(); } else { self.shortcut(code); }
         true

@@ -221,7 +221,7 @@ use crate::settings::{CORE_SMS_KEY, CORE_GG_KEY, CORE_NGP_KEY, CORE_LYNX_KEY, CO
     BEZEL_SMS_KEY, BEZEL_GG_KEY, BEZEL_NGP_KEY, BEZEL_WS_KEY,
     BEZEL_LYNX_KEY, BEZEL_POKEMINI_KEY, POKEMINI_FILTER_KEY, SHADER_PICO8_KEY,
     CORE_PCE_KEY, SHADER_NEOGEO_KEY, SHADER_PCE_KEY, BEZEL_NEOGEO_KEY, BEZEL_PCE_KEY,
-    BEZEL_PICO8_KEY};
+    BEZEL_PICO8_KEY, SHADER_PSX_KEY, BEZEL_PSX_KEY};
 /// "INTEGER", "ORIGINAL RATIO", "STRETCH" in the setting value faces.
 const SCREEN_SIZE_VALUE: usize = 67;
 
@@ -488,6 +488,19 @@ fn controls(code: i32) -> u16 {
     }
 }
 
+/// Platform-aware joypad bit for a slot key code: PlayStation 1 maps L2/R2
+/// (104/105) to dedicated SLOT_L2/SLOT_R2 bits that never collide with C/Z.
+fn controls_for(platform: Platform, code: i32) -> u16 {
+    if platform == Platform::Psx {
+        match code {
+            104 => return crate::controls::bit::SLOT_L2,
+            105 => return crate::controls::bit::SLOT_R2,
+            _ => {}
+        }
+    }
+    controls(code)
+}
+
 // A consumed SELECT chord must also consume that key's release.
 fn select_chord_bit(code: i32) -> u16 {
     match code {
@@ -699,7 +712,7 @@ enum ShelfOverlay {
     Apps,
 }
 
-const MENU_TEXT: [&str; 203] = [
+const MENU_TEXT: [&str; 205] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -908,21 +921,24 @@ const MENU_TEXT: [&str; 203] = [
     "In Recent Apps",                     // 200, Android: games in Android's recent apps
     "Slot Cap Press",                     // 201, Android: the slot cap pressed over a game
     "Slot Cap Hold",                      // 202, Android: the slot cap held, and SELECT+START
+    "PlayStation",                        // 203, Settings > Systems > PlayStation
+    "Disc Swap",                          // 204, Game Menu: multi-disc PS1 tray swap
 ];
 
 /// Settings > Systems, top to bottom: the shelves' own order.
-const SYSTEM_ORDER: [Platform; 16] = crate::organizer::DEFAULT_SYSTEMS;
+const SYSTEM_ORDER: [Platform; 17] = crate::organizer::DEFAULT_SYSTEMS;
 /// Each system's page title, in SYSTEM_ORDER.
-const SYSTEM_TITLES: [usize; 16] = {
-    let mut titles = [0; 16];
+const SYSTEM_TITLES: [usize; 17] = {
+    let mut titles = [0; 17];
     let mut i = 0;
-    while i < 16 {
+    while i < 17 {
         titles[i] = match SYSTEM_ORDER[i] {
             Platform::Gba => 91, Platform::Gbc => 92, Platform::Gb => 93,
             Platform::Nes => 121, Platform::Snes => 122, Platform::Md => 123,
             Platform::Sms => 157, Platform::Gg => 158, Platform::Ngp => 159, Platform::Ws => 160,
             Platform::Lynx => 161, Platform::Pokemini => 162, Platform::Pico8 => 180,
-            Platform::NeoGeo => 182, Platform::Pce => 183, Platform::Android => 194,
+            Platform::NeoGeo => 182, Platform::Pce => 183, Platform::Psx => 203,
+            Platform::Android => 194,
         };
         i += 1;
     }
@@ -963,7 +979,7 @@ fn test_carts() -> Vec<slot_store::Cart> {
 /// SETTING_VALUE_NAMES' "OFF".
 const OFF_VALUE: usize = 5;
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 247] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 248] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -1055,6 +1071,8 @@ const SETTING_VALUE_NAMES: [&str; 247] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // In Recent Apps' two (Siham 2026-12-11), then
                                // Slot Cap Press's NONE (3.5.0-rc1).
                                "KEEP OPEN", "CLOSE GAME", "OTHER APP", "SHOW", "HIDE", "NONE",
+                               // PSX_CORE_VALUES: PlayStation 1 core name.
+                               "SwanStation",
                                // CART_SHADOW_VALUES: Interface > Cart Shadow's levels after OFF.
                                "SOFT", "MEDIUM", "STRONG",
                                // RG Rotate (ROTATE_VALUES on): keep these 21 last.
@@ -1090,6 +1108,8 @@ const CRT_LINE_VALUES: usize = SPECIFIC_3_2_VALUES + 5;
 const PICO8_BEZEL_VALUES: usize = CRT_LINE_VALUES + 20;
 /// Settings > Systems > Android's values, after PICO-8's Palette.
 const ANDROID_VALUES: usize = PICO8_BEZEL_VALUES + 1;
+/// PlayStation 1's core name, after Android's six values.
+const PSX_CORE_VALUES: usize = ANDROID_VALUES + 6;
 /// SETTING_VALUE_NAMES' "SLOT.".
 const SLOT_VALUE: usize = 46;
 
@@ -1404,6 +1424,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         crate::settings::SHADER_GG_KEY => shader(scoped.shader_gg),
         crate::settings::SHADER_NEOGEO_KEY => shader(scoped.shader_neogeo),
         crate::settings::SHADER_PCE_KEY => shader(scoped.shader_pce),
+        crate::settings::SHADER_PSX_KEY => shader(scoped.shader_psx),
         // Auto, AES, MVS, Universe BIOS; AES without aes.zip says so (the
         // game then starts on the MVS BIOS).
         crate::settings::NEOGEO_BIOS_KEY => match scoped.neogeo_bios.min(3) {
@@ -1421,7 +1442,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         46 => bezel_value(scoped.bezel_md),
         crate::settings::BEZEL_SMS_KEY..=crate::settings::BEZEL_POKEMINI_KEY
         | crate::settings::BEZEL_NEOGEO_KEY | crate::settings::BEZEL_PCE_KEY
-        | crate::settings::BEZEL_PICO8_KEY =>
+        | crate::settings::BEZEL_PICO8_KEY | crate::settings::BEZEL_PSX_KEY =>
             bezel_value(scoped.bezel_for(Settings::bezel_platform(key)?)),
         crate::settings::NEOGEO_REGION_KEY => SPECIFIC_3_2_VALUES + usize::from(scoped.neogeo_region.min(2)),
         crate::settings::PCE_PAD_KEY => SPECIFIC_3_2_VALUES + 3 + usize::from(scoped.pce_six_buttons),
@@ -1439,7 +1460,8 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
             if ANDROID_STATUS.load(Ordering::Acquire) & 1 != 0 {4} else {5},
         crate::settings::ANDROID_HOME_KEY =>
             if ANDROID_STATUS.load(Ordering::Acquire) & 2 != 0 {SLOT_VALUE} else {ANDROID_VALUES + 2},
-        crate::settings::VIGNETTE_NES_KEY..=crate::settings::CURVATURE_PCE_KEY => {
+        crate::settings::VIGNETTE_NES_KEY..=crate::settings::CURVATURE_PCE_KEY
+        | crate::settings::VIGNETTE_PSX_KEY | crate::settings::CURVATURE_PSX_KEY => {
             let (platform, curve) = Settings::crt_platform(key)?;
             crt_line_value(scoped.crt_look(platform, curve))
         }
@@ -1488,7 +1510,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         | crate::settings::BLENDING_NGP_KEY | crate::settings::BLENDING_WS_KEY
         | crate::settings::BLENDING_LYNX_KEY | crate::settings::BLENDING_POKEMINI_KEY
         | crate::settings::BLENDING_PICO8_KEY | crate::settings::BLENDING_NEOGEO_KEY
-        | crate::settings::BLENDING_PCE_KEY => {
+        | crate::settings::BLENDING_PCE_KEY | crate::settings::BLENDING_PSX_KEY => {
             match scoped.blending_for(Settings::blending_platform(key)?) {
                 crate::settings::Blending::Off => 5,
                 crate::settings::Blending::Mix => 96,
@@ -1651,6 +1673,7 @@ fn core_value(core: Core) -> usize {
         Core::Fake08 => PICO8_CORE_VALUES, Core::Pico8 => PICO8_CORE_VALUES + 1,
         Core::FbNeo => NEOGEO_PCE_CORE_VALUES, Core::Geolith => NEOGEO_PCE_CORE_VALUES + 1,
         Core::BeetlePceFast => NEOGEO_PCE_CORE_VALUES + 2, Core::BeetlePce => NEOGEO_PCE_CORE_VALUES + 3,
+        Core::SwanStation => PSX_CORE_VALUES,
         other => 70 + other.index() - Core::Fceumm.index(),
     }
 }
@@ -4124,10 +4147,14 @@ fn link_mode_can_switch(core: Core, chosen: LinkKind, code: &str,
 /// These rows are modelled by *action*, not by a hardcoded screen index.
 /// It prevents a linked session from routing "Save & Eject" to "Resume".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PauseRow { Resume, States, Multiplayer, Cheats, Settings, SaveEject }
+enum PauseRow { Resume, States, DiscSwap, Multiplayer, Cheats, Settings, SaveEject }
 const SOLO_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::States, PauseRow::Multiplayer, PauseRow::Cheats,
     PauseRow::Settings, PauseRow::SaveEject,
+];
+const SOLO_DISC_PAUSE_ROWS: &[PauseRow] = &[
+    PauseRow::Resume, PauseRow::States, PauseRow::DiscSwap, PauseRow::Multiplayer,
+    PauseRow::Cheats, PauseRow::Settings, PauseRow::SaveEject,
 ];
 const LINK_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::Multiplayer, PauseRow::Settings,
@@ -4140,9 +4167,14 @@ const RELAUNCH_PAUSE_ROWS: &[PauseRow] = &[
 ];
 /// A system with no Multiplayer at all shows no Multiplayer row (Siham
 /// 2026-11-22): the Game Gear (no second pad, no Gear-to-Gear over the
-/// network), the Neo Geo Pocket, the WonderSwan, the Lynx, the Pokemon mini.
+/// network), the Neo Geo Pocket, the WonderSwan, the Lynx, the Pokemon mini,
+/// and PlayStation 1 (solo / local 2P).
 const SOLO_ONLY_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::States, PauseRow::Cheats,
+    PauseRow::Settings, PauseRow::SaveEject,
+];
+const SOLO_ONLY_DISC_PAUSE_ROWS: &[PauseRow] = &[
+    PauseRow::Resume, PauseRow::States, PauseRow::DiscSwap, PauseRow::Cheats,
     PauseRow::Settings, PauseRow::SaveEject,
 ];
 /// Neither Multiplayer nor Cheats: the Neo Geo Pocket, the Lynx, the
@@ -4150,13 +4182,21 @@ const SOLO_ONLY_PAUSE_ROWS: &[PauseRow] = &[
 const PLAIN_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::States, PauseRow::Settings, PauseRow::SaveEject,
 ];
+const PLAIN_DISC_PAUSE_ROWS: &[PauseRow] = &[
+    PauseRow::Resume, PauseRow::States, PauseRow::DiscSwap, PauseRow::Settings,
+    PauseRow::SaveEject,
+];
 const SOLO_NO_CHEATS_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::States, PauseRow::Multiplayer,
     PauseRow::Settings, PauseRow::SaveEject,
 ];
+const SOLO_NO_CHEATS_DISC_PAUSE_ROWS: &[PauseRow] = &[
+    PauseRow::Resume, PauseRow::States, PauseRow::DiscSwap, PauseRow::Multiplayer,
+    PauseRow::Settings, PauseRow::SaveEject,
+];
 fn multiplayer_offered(platform: Platform) -> bool {
     !matches!(platform, Platform::Gg | Platform::Ngp | Platform::Ws | Platform::Lynx | Platform::Pokemini
-        | Platform::Pico8)
+        | Platform::Pico8 | Platform::Psx)
 }
 /// A core that plays Multiplayer: the home consoles' netplay cores and the
 /// handhelds' Link cores. Not bsnes nor Gearsystem (3.2.0-beta11 audit).
@@ -4183,21 +4223,22 @@ fn core_cheats_offered(platform: Platform, core: Core) -> bool {
     }
 }
 /// A system one of whose cores makes the handheld rumble (mGBA, gpSP,
-/// Gambatte, PokeDaisy, PokeMini ask for rumble; the others never do).
+/// Gambatte, PokeDaisy, PokeMini, SwanStation ask for rumble; the others never do).
 fn rumble_offered(platform: Platform) -> bool {
-    matches!(platform, Platform::Gb | Platform::Gbc | Platform::Gba | Platform::Pokemini)
+    matches!(platform, Platform::Gb | Platform::Gbc | Platform::Gba | Platform::Pokemini | Platform::Psx)
 }
 /// A core that never runs ahead: bsnes (its first frame after a load),
-/// PokeDaisy (its map past the edges), PICO-8's two (their states' size).
+/// PokeDaisy (its map past the edges), PICO-8's two and SwanStation (their
+/// states' size).
 fn core_runs_ahead(core: Core) -> bool {
-    !matches!(core, Core::Bsnes | Core::PokeDaisy | Core::Pico8 | Core::Fake08)
+    !matches!(core, Core::Bsnes | Core::PokeDaisy | Core::Pico8 | Core::Fake08 | Core::SwanStation)
 }
 /// The paused game's Emulation page: rows and the Settings key of each,
 /// one for one (3.2.0-beta9 drew Run-Ahead's value under two rows).
 fn pause_emulation_page(core: Option<Core>, platform: Platform, solar: bool, motion: bool)
     -> (Vec<usize>, Vec<usize>) {
     let mut page = vec![(51, 10), (52, 11)];
-    let ahead = core.map_or(true, core_runs_ahead) && platform != Platform::Pico8;
+    let ahead = core.map_or(true, core_runs_ahead) && !matches!(platform, Platform::Pico8 | Platform::Psx);
     if ahead { page.push((55, 12)); }
     if solar { page.push((119, SUN_KEY)); } else if motion { page.push((137, MOTION_KEY)); }
     page.into_iter().unzip()
@@ -4216,9 +4257,19 @@ fn pause_rows(linked: bool, requires_relaunch: bool, offered: bool) -> &'static 
 /// The pause menu's rows, with Multiplayer (`offered`) and Cheats
 /// (`cheats`) only where the game's core plays them.
 fn pause_rows_with(linked: bool, requires_relaunch: bool, offered: bool, cheats: bool) -> &'static [PauseRow] {
+    pause_rows_with_disc(linked, requires_relaunch, offered, cheats, false)
+}
+/// The pause menu's rows, including Disc Swap for multi-disc optical games.
+fn pause_rows_with_disc(linked: bool, requires_relaunch: bool, offered: bool, cheats: bool,
+                        multi_disc: bool) -> &'static [PauseRow] {
     if requires_relaunch { RELAUNCH_PAUSE_ROWS }
     else if linked { LINK_PAUSE_ROWS }
-    else if offered && cheats { SOLO_PAUSE_ROWS }
+    else if multi_disc {
+        if offered && cheats { SOLO_DISC_PAUSE_ROWS }
+        else if offered { SOLO_NO_CHEATS_DISC_PAUSE_ROWS }
+        else if cheats { SOLO_ONLY_DISC_PAUSE_ROWS }
+        else { PLAIN_DISC_PAUSE_ROWS }
+    } else if offered && cheats { SOLO_PAUSE_ROWS }
     else if offered { SOLO_NO_CHEATS_PAUSE_ROWS }
     else if cheats { SOLO_ONLY_PAUSE_ROWS }
     else { PLAIN_PAUSE_ROWS }
@@ -4227,6 +4278,7 @@ fn pause_row_text(row: PauseRow, requires_relaunch: bool) -> usize {
     match row {
         PauseRow::Resume => 20,
         PauseRow::States => 22,
+        PauseRow::DiscSwap => 204,
         PauseRow::Multiplayer => 66, // Entry always opens status; End Link stays inside adapter
         PauseRow::Cheats => 134,
         PauseRow::Settings => 25,

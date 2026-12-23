@@ -1282,3 +1282,38 @@ fn old_settings_get_the_gba_video_defaults() {
     assert_eq!(Settings::load(&dir).upscaler_gbav, Upscaler::Anime4k);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn playstation_settings_change_and_preserve_legacy_six_console_crt_arrays() {
+    use slot_store::Platform;
+    let dir = std::env::temp_dir().join(format!("slot-psx-settings-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // Pre-PSX settings file with 6-element CRT arrays deserializes cleanly.
+    fs::write(dir.join(NAME), r#"{"crt_vignette":[15,15,15,15,0,15],"crt_curvature":[0,0,0,0,0,0]}"#).unwrap();
+    let mut s = Settings::load(&dir);
+    assert_eq!(s.shader_for(Platform::Psx), Shader::ZfastCrt);
+    assert_eq!(s.bezel_for(Platform::Psx), Bezel::None);
+    assert_eq!(s.blending_for(Platform::Psx), Blending::Off);
+    assert_eq!(Settings::home_shader_key(Platform::Psx), Some(SHADER_PSX_KEY));
+    assert_eq!(Settings::shader_platform(SHADER_PSX_KEY), Some(Platform::Psx));
+    assert_eq!(Settings::bezel_key(Platform::Psx), BEZEL_PSX_KEY);
+    assert_eq!(Settings::bezel_platform(BEZEL_PSX_KEY), Some(Platform::Psx));
+    assert_eq!(Settings::blending_key(Platform::Psx), BLENDING_PSX_KEY);
+    assert_eq!(Settings::blending_platform(BLENDING_PSX_KEY), Some(Platform::Psx));
+    assert_eq!(Settings::crt_key(Platform::Psx, false), Some(VIGNETTE_PSX_KEY));
+    assert_eq!(Settings::crt_key(Platform::Psx, true), Some(CURVATURE_PSX_KEY));
+    assert_eq!(Settings::crt_platform(VIGNETTE_PSX_KEY), Some((Platform::Psx, false)));
+    assert_eq!(Settings::crt_platform(CURVATURE_PSX_KEY), Some((Platform::Psx, true)));
+    assert!(s.change(SHADER_PSX_KEY, true));
+    assert!(s.change(BLENDING_PSX_KEY, true));
+    assert!(s.change(VIGNETTE_PSX_KEY, true));
+    assert!(s.change(CURVATURE_PSX_KEY, true));
+    s.save(&dir).unwrap();
+    let loaded = Settings::load(&dir);
+    assert_eq!(loaded.shader_for(Platform::Psx), s.shader_for(Platform::Psx));
+    assert_eq!(loaded.blending_for(Platform::Psx), Blending::Mix);
+    assert_eq!(loaded.crt_look(Platform::Psx, false), s.crt_look(Platform::Psx, false));
+    assert_eq!(loaded.crt_look(Platform::Psx, true), s.crt_look(Platform::Psx, true));
+    let _ = fs::remove_dir_all(&dir);
+}

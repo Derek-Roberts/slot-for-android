@@ -522,6 +522,14 @@ pub mod bit {
     /// only where Controls maps it to them (Mega Drive C and Z).
     pub const C: u16 = 1 << 12;
     pub const Z: u16 = 1 << 13;
+    /// Libretro L2 and R2 core bits (matching slot_retro::ButtonMask::L2 / R2).
+    pub const L2: u16 = 1 << 12;
+    pub const R2: u16 = 1 << 13;
+    /// PlayStation 1 L2 and R2 slot button bits (kept separate from C and Z
+    /// so 6-button pads and PS1 shoulder triggers never collide in slot.'s
+    /// button state or saved Controls).
+    pub const SLOT_L2: u16 = 1 << 14;
+    pub const SLOT_R2: u16 = 1 << 15;
 }
 
 /// The name of one of slot.'s buttons, by its bit; "None" for no button.
@@ -531,6 +539,7 @@ pub fn slot_button_name(slot: u16) -> &'static str {
         bit::A => "A", bit::B => "B", bit::X => "X", bit::Y => "Y",
         bit::L => "L1", bit::R => "R1", bit::SELECT => "SELECT", bit::START => "START",
         bit::C => "C", bit::Z => "Z",
+        bit::SLOT_L2 => "L2", bit::SLOT_R2 => "R2",
         _ => "None",
     }
 }
@@ -625,6 +634,14 @@ const PCE6: [ConsoleButton; 12] = [DPAD[0], DPAD[1], DPAD[2], DPAD[3],
     cb("V", bit::L), cb("VI", bit::R), cb("SELECT", bit::SELECT), cb("Run", bit::START)];
 /// The PC Engine's controls with the 6-button pad.
 pub const PCE6_SYSTEM: &str = "pce6";
+/// SwanStation reads the PlayStation 1 pad as RetroArch does: Cross from B,
+/// Circle from A, Square from Y, Triangle from X, L1/R1 from L/R, L2/R2
+/// from libretro L2/R2 (driven by slot.'s SLOT_L2 / SLOT_R2 during PS1 play).
+const PSX: [ConsoleButton; 14] = [DPAD[0], DPAD[1], DPAD[2], DPAD[3],
+    cb("Cross", bit::B), cb("Circle", bit::A), cb("Square", bit::Y), cb("Triangle", bit::X),
+    cb("L1", bit::L), cb("R1", bit::R),
+    cb_on("L2", bit::L2, bit::SLOT_L2), cb_on("R2", bit::R2, bit::SLOT_R2),
+    cb("SELECT", bit::SELECT), cb("START", bit::START)];
 
 /// A six-button pad's own button for a console button, where it differs
 /// from the four-button default.
@@ -644,8 +661,8 @@ pub fn six_button_slot(system: &str, name: &str) -> Option<u16> {
 
 /// Systems, by the names slot. files their controls under.
 #[cfg(test)]
-pub const SYSTEMS: [&str; 17] = ["gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp", "ws", "wsv",
-    "lynx", "pokemini", "pico8", "neogeo", "pce", "pce6"];
+pub const SYSTEMS: [&str; 18] = ["gba", "gbc", "gb", "nes", "snes", "md", "sms", "gg", "ngp", "ws", "wsv",
+    "lynx", "pokemini", "pico8", "neogeo", "pce", "pce6", "psx"];
 
 /// Controls of a WonderSwan game made to be held upright.
 pub const WS_UPRIGHT_SYSTEM: &str = "wsv";
@@ -666,6 +683,7 @@ pub fn console_buttons(system: &str) -> &'static [ConsoleButton] {
         "neogeo" => &NEOGEO,
         "pce" => &PCE,
         "pce6" => &PCE6,
+        "psx" => &PSX,
         _ => &TWO_BUTTONS,
     }
 }
@@ -682,9 +700,11 @@ pub fn role_label(system: &str, label: &'static str) -> &'static str {
     }
 }
 
-/// Only NES, SNES, Mega Drive, Master System, Neo Geo and PC Engine take a
-/// second player.
-pub fn takes_port2(system: &str) -> bool { matches!(system, "nes" | "snes" | "md" | "sms" | "neogeo" | "pce" | "pce6") }
+/// Only NES, SNES, Mega Drive, Master System, Neo Geo, PC Engine and
+/// PlayStation take a second player.
+pub fn takes_port2(system: &str) -> bool {
+    matches!(system, "nes" | "snes" | "md" | "sms" | "neogeo" | "pce" | "pce6" | "psx")
+}
 
 /// What X and Y do on a console without them (Game Boys, NES).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2105,5 +2125,30 @@ mod tests {
         assert_eq!(layout.apply(bit::Y, 0) & bit::L, bit::L);
         assert_eq!(layout.apply(bit::X, 0) & bit::R, bit::R);
         assert_eq!(layout.apply(bit::X, 0) & (bit::A | bit::B), 0);
+    }
+
+    #[test]
+    fn playstation_buttons_include_l2_and_r2_without_colliding_with_six_button_pads() {
+        let buttons = console_buttons("psx");
+        assert_eq!(buttons.len(), 14);
+        assert!(takes_port2("psx"));
+        assert!(!spare_xy("psx") && !spare_shoulders("psx"));
+        assert_eq!(slot_button_name(bit::SLOT_L2), "L2");
+        assert_eq!(slot_button_name(bit::SLOT_R2), "R2");
+        assert_eq!(slot_button_name(bit::C), "C");
+        assert_eq!(slot_button_name(bit::Z), "Z");
+        let controls = Controls::default();
+        let layout = controls.resolve("psx", None, 0, XyRole::TurboAB);
+        // PlayStation face buttons & triggers map to RetroArch/libretro bits.
+        assert_eq!(layout.apply(bit::B, 0), bit::B, "Cross");
+        assert_eq!(layout.apply(bit::A, 0), bit::A, "Circle");
+        assert_eq!(layout.apply(bit::Y, 0), bit::Y, "Square");
+        assert_eq!(layout.apply(bit::X, 0), bit::X, "Triangle");
+        assert_eq!(layout.apply(bit::L, 0), bit::L, "L1");
+        assert_eq!(layout.apply(bit::R, 0), bit::R, "R1");
+        assert_eq!(layout.apply(bit::SLOT_L2, 0), bit::L2, "L2");
+        assert_eq!(layout.apply(bit::SLOT_R2, 0), bit::R2, "R2");
+        // Six-button C/Z bits never trigger PS1 L2/R2.
+        assert_eq!(layout.apply(bit::C | bit::Z, 0), 0);
     }
 }
