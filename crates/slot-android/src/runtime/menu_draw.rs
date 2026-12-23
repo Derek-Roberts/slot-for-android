@@ -123,7 +123,7 @@ impl Engine {
         // the slot's name.
         let started = self.shelf_toast.as_ref().map(|(_, _, at)| *at);
         let y_for = |me: &Self, h: u32| if menu {me.legend_y()+(HINT_H as f32-h as f32)/2.0}
-            else if me.picker.is_some() || me.collection_edit.is_some() {386.0+(HINT_H as f32-h as f32)/2.0}
+            else if me.any_picker_open() || me.collection_edit.is_some() {386.0+(HINT_H as f32-h as f32)/2.0}
             else {slot_ui::shelf_feedback_y(h as f32)};
         let y = match (self.shelf_toast_face, started) {
             (Some((_, _, h)), Some(at)) => match self.shelf_toast_y {
