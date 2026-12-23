@@ -68,7 +68,7 @@ pub enum HomeMould {
     /// The HuCard: its front lifts off the board but for the contacts.
     Pce,
     /// PlayStation 1 circular CD (tools/psx-mould): annular label well with a
-    /// hollow center spindle hole. Single core in Phase 1 (never opens).
+    /// hollow center spindle hole; flips to its optical underside for core selection.
     Psx,
     /// slot.'s Android cart (tools/android-mould, 3.5.0): the game's icon
     /// and its name on a band under it, in a translucent shell.
@@ -280,13 +280,14 @@ static ARTS: [MouldArt; 28] = [
         Some(include_bytes!("../../../assets/home/pce_lid.png"))),
     // Drawn by tools/psx-mould/make.py: circular PlayStation 1 CD with a
     // hollow center spindle hole and an annular printable label ring
-    // (cart::label_frame). Single core in Phase 1 (never opens).
+    // (cart::label_frame). Flips to its optical underside to pick between
+    // SwanStation and PCSX ReARMed.
     art!("psx", 312, (14, 14, 284, 284),
         [(0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)],
         (0.0, 0.0, 0.0, 0.0), [24, 24, 28],
         None,
         Some(include_bytes!("../../../assets/home/psx_silhouette.png")),
-        Some(include_bytes!("../../../assets/home/psx_opacity.png")), true),
+        Some(include_bytes!("../../../assets/home/psx_opacity.png")), false),
     // Drawn by tools/android-mould/make.py: the label is the game's icon
     // (218x218) and its name on a band under it (34), on the window's whole
     // floor, its corners rounded as the floor's (cart::label_frame). One

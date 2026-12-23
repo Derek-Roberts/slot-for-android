@@ -124,7 +124,7 @@ impl Engine {
             && !self.inserted
             && self.progress <= 0.0
             && matches!(self.overlay, ShelfOverlay::None)
-            && self.picker.is_none()
+            && !self.any_picker_open()
             && self.controls_listen.is_none()
             && !self.lid_covered
             && self.lid_t <= 0.0
@@ -327,7 +327,7 @@ impl Engine {
         if gesture == 5 { self.two_finger_lift = None; return; }
         let idle = self.game.is_none() && !self.inserted && self.progress == 0.0
             && self.overlay == ShelfOverlay::None && self.collection_edit.is_none()
-            && self.picker.is_none() && self.collection_picker.is_none()
+            && !self.any_picker_open() && self.collection_picker.is_none()
             && !self.external_pending && self.settings.touchscreen;
         if !idle { self.two_finger_lift = None; return; }
         if gesture == 4 {
@@ -366,8 +366,9 @@ impl Engine {
         let now = self.born.elapsed().as_millis() as u64;
         self.settings.touchscreen && self.game.is_none() && !self.lid_covered && self.lid_t <= 0.0
             && matches!(self.overlay, ShelfOverlay::Core)
-            && self.picker.is_some_and(|p| !p.closing() && !p.waiting() && p.openness(now) >= 1.0)
-            && self.picker_auto_seat.is_none()
+            && (self.disc_picker_touchable()
+                || (self.picker.is_some_and(|p| !p.closing() && !p.waiting() && p.openness(now) >= 1.0)
+                    && self.picker_auto_seat.is_none()))
     }
 
     /// In a game: PokeDaisy reads the finger on its picture (its HUD, its
@@ -396,6 +397,10 @@ impl Engine {
     /// core (kept once its chip has hopped there; the one already in place
     /// closes it); anywhere else, closes it as B.
     fn picker_tap(&mut self, x: f32, y: f32) {
+        if self.disc_picker.is_some() {
+            self.disc_picker_tap(x, y);
+            return;
+        }
         let now = self.born.elapsed().as_millis() as u64;
         let Some(picker) = self.picker else { return };
         let shelf = &self.shelves[self.active];

@@ -24,6 +24,7 @@ mod clock;
 mod lid_clock;
 pub use lid_clock::{analog_clock_face, clock_hours_minutes};
 pub mod density;
+pub mod disc_burn;
 mod draw;
 mod footer;
 mod home;

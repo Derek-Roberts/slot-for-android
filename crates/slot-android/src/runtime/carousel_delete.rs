@@ -145,7 +145,7 @@ impl Engine {
     /// delete starts once held long enough, the cart leaves.
     pub(super) fn tick_triggers(&mut self) {
         let idle = self.game.is_none() && !self.inserted && self.progress == 0.0
-            && matches!(self.overlay, ShelfOverlay::None) && self.picker.is_none();
+            && matches!(self.overlay, ShelfOverlay::None) && !self.any_picker_open();
         if !idle {
             self.triggers.hold = None;
             if self.triggers.ejecting.is_some() { self.finish_eject(); }

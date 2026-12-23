@@ -346,7 +346,7 @@ impl Engine {
             self.organizer_hold = None;
         }
         if !matches!(code, 99 | 100 | 109) || self.game.is_some() || self.inserted
-            || self.progress != 0.0 || self.overlay != ShelfOverlay::None || self.picker.is_some()
+            || self.progress != 0.0 || self.overlay != ShelfOverlay::None || self.any_picker_open()
             || self.external_pending || self.lid_covered || self.lid_t > 0.0
             || self.triggers.hold.is_some() || self.triggers.ejecting.is_some()
         {
@@ -403,7 +403,7 @@ impl Engine {
         if let Some((code, since, uri)) = self.organizer_hold.clone() {
             if since.elapsed() >= Duration::from_millis(organizer_hold_ms(code)) {
                 let still = self.game.is_none() && !self.inserted && self.progress == 0.0
-                    && self.overlay == ShelfOverlay::None && self.picker.is_none()
+                    && self.overlay == ShelfOverlay::None && !self.any_picker_open()
                     && !self.external_pending && !self.lid_covered && self.lid_t <= 0.0
                     && self.selected_rom_uri().as_deref() == Some(uri.as_str());
                 self.organizer_hold = None;

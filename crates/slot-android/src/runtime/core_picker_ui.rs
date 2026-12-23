@@ -12,6 +12,10 @@ impl Engine {
             self.refusal = Some(slot_ui::Refusal::started(self.born.elapsed().as_millis() as u64));
             return;
         }
+        if selected.platform == Platform::Psx {
+            self.open_disc_picker();
+            return;
+        }
         // PokeDaisy's chip on the board of a Pokemon game it plays, when
         // this slot. carries its core.
         let uri = selected.rom.to_string_lossy().into_owned();

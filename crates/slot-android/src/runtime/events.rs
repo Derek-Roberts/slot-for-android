@@ -167,6 +167,7 @@ impl Engine {
             } else { ShelfOverlay::None };
         }
         self.picker = None;
+        self.disc_picker = None;
         for shelf in &mut self.shelves {
             shelf.release_hold();
         }
@@ -258,6 +259,7 @@ impl Engine {
     fn shut_menus_for_lid(&mut self) {
         if self.external_pending { return; }
         self.picker = None;
+        self.disc_picker = None;
         self.menu_held = None;
         self.menu_back_hold = None;
         self.shelves_back_hold = None;
@@ -415,6 +417,7 @@ impl Engine {
         self.inserted = false;
         self.overlay = ShelfOverlay::None;
         self.picker = None;
+        self.disc_picker = None;
         self.a_down_at = None;
         self.home_launch_held = false;
         self.fresh_launch = false;

@@ -177,12 +177,15 @@ fn home_board_face(cart: &Cart) -> CartFace {
     let art = m.art();
     if !art.single_core {
         for (core, (x, y, fw, fh)) in home::board_cores(cart).into_iter().zip(art.footprints) {
-            over(&mut face, &home_footprint_face(core, fw as u32, fh as u32), x as u32, y as u32);
+            if fw >= 1.0 && fh >= 1.0 {
+                over(&mut face, &home_footprint_face(core, fw as u32, fh as u32), x as u32, y as u32);
+            }
         }
     }
     let (tx, ty, tw, th) = art.title;
     if tw < 1.0 {
-        // The Pokémon mini's chip keeps its own marking.
+        // The Pokémon mini's chip keeps its own marking; PlayStation discs etch
+        // their title onto the optical underside in disc_burn.
         return face;
     }
     let line_px = (th / 3.4).clamp(5.0, PAK_MARK_PX);
@@ -200,6 +203,9 @@ pub(crate) fn home_shelf_board(cart: &Cart) -> CartFace {
             return face;
         }
         let (x, y, w, h) = m.art().footprints[0];
+        if w < 1.0 || h < 1.0 {
+            return face;
+        }
         over(&mut face, &home_chip_body(m, w as u32, h as u32), x as u32, y as u32);
     }
     face

@@ -781,6 +781,8 @@ impl Engine {
             picker_clear_shadows: std::collections::HashMap::new(),
             picker: None,
             picker_auto_seat: None,
+            disc_picker: None,
+            disc_textures: Default::default(),
             socket_textures,
             chip_textures,
             chip_blank,

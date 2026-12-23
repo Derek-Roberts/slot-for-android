@@ -2370,6 +2370,9 @@ struct Engine {
     picker: Option<CorePicker>,
     /// A finger chose a core: A once the chip has hopped there (ms, born).
     picker_auto_seat: Option<u64>,
+    /// PlayStation 1 Disc-Flip & Cyan Laser-Burn core picker state and GPU textures.
+    disc_picker: Option<disc_picker_ui::DiscPickerState>,
+    disc_textures: disc_picker_ui::DiscPickerTextures,
     socket_textures: [slot_gfx::TexId; Core::ALL.len()],
     chip_textures: [slot_gfx::TexId; Core::ALL.len()],
     chip_blank: slot_gfx::TexId,
@@ -2867,6 +2870,7 @@ impl Engine {
             self.picker = None;
             self.overlay = ShelfOverlay::None;
         }
+        self.tick_disc_picker(dt);
         self.settle_studio_flight();
         self.touch_tick();
         self.shelves_glide();
@@ -3819,6 +3823,20 @@ impl Engine {
                 slot_ui::draw_empty_slot_closed(
                     pick_slot_faces(self.slot_faces, self.home_slot_faces, shelf.carts.get(shelf.index)),
                     pick_closer(self.slot_faces, self.home_closers, shelf.carts.get(shelf.index)), &mut commands);
+            } else if let Some(openness) = self.disc_picker_openness() {
+                let t = slot_ui::ease(openness);
+                let dim = 1.0 + (0.614 - 1.0) * t;
+                let span = Some(self.disc_picker_span(shelf, openness));
+                let selected = shelf.carts.get(shelf.index).map(|c| c.stem.as_str());
+                let row_from = commands.len();
+                let grey = cart_ink;
+                if grey.is_some() { commands.push(Draw::Ink(grey)); }
+                shelf.draw_row_clear_of(selected, 0.0, 0.26 * t, dim, span, &mut commands);
+                if grey.is_some() { commands.push(Draw::Ink(None)); }
+                lid_row = row_from..commands.len();
+                slot_ui::draw_empty_slot_closed(
+                    pick_slot_faces(self.slot_faces, self.home_slot_faces, shelf.carts.get(shelf.index)),
+                    pick_closer(self.slot_faces, self.home_closers, shelf.carts.get(shelf.index)), &mut commands);
             } else {
                 // Match upstream Refusal: only the shelf carts shake.
                 // The physical slot stays fixed; no input delay or layout changes.
@@ -3912,7 +3930,7 @@ impl Engine {
                     slot_ui::draw_slot_title_scrolled(self.selected_title_face,alpha,title_shift,&mut commands);
                 }
                 if shelf_ink.is_some() { commands.push(Draw::Ink(None)); }
-                if self.picker.is_none() && !menu_feedback && self.collection_edit.is_none()
+                if !self.any_picker_open() && !menu_feedback && self.collection_edit.is_none()
                     && !matches!(self.overlay, ShelfOverlay::Shelves { .. }) {
                     if let Some(draw) = feedback_draw { commands.push(draw); }
                 }
@@ -3947,10 +3965,10 @@ impl Engine {
         self.draw_shelf_hints(&mut commands);
         crate::frame_watch::span(crate::frame_watch::SPAN_SHELF, shelf_at.elapsed());
         let overlay_at = Instant::now();
-        self.draw_overlay_with_row(&mut commands,(self.lid_t==0.0 && self.progress==0.0 && self.picker.is_none()
+        self.draw_overlay_with_row(&mut commands,(self.lid_t==0.0 && self.progress==0.0 && !self.any_picker_open()
             && press_lift==0.0 && !flight_hides && missing_mix==0.0
             && self.refusal.is_none() && ejecting_stem.is_none()).then_some(lid_row.clone()));
-        if (self.picker.is_some() || self.footer_feedback_menu()
+        if (self.any_picker_open() || self.footer_feedback_menu()
             || matches!(self.overlay, ShelfOverlay::Shelves { .. })) && self.collection_edit.is_none() {
             if let Some(draw) = feedback_draw { commands.push(draw); }
         }
@@ -4608,6 +4626,7 @@ mod status_bar;
 mod hotkeys;
 mod link_menu;
 mod core_picker_ui;
+mod disc_picker_ui;
 mod carousel;
 mod game_options;
 mod menu_pages;

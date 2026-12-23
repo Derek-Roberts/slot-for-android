@@ -949,27 +949,31 @@ impl Engine {
                     _ => {}
                 },
                 ShelfOverlay::Core => {
-                    let now = self.born.elapsed().as_millis() as u64;
-                    // A pak board's PokeDaisy chip sits over mGBA's.
-                    let column = self.picker_three.is_some_and(|t| t.socket.is_none());
-                    if let Some(picker) = self.picker.as_mut() {
-                        match code {
-                            21 | 22 => {
-                                let press = if code == 21 { Press::Left } else { Press::Right };
-                                // A chip that stays on its one core: say why.
-                                let to = if code == 21 { picker.left() } else { picker.right() };
-                                if picker.press(press, now) == crate::core_picker::Outcome::Refused
-                                    && !picker.allows(to) {
-                                    if let Some(only) = picker.only_core() {
-                                        set_message(crate::core_picker::refusal_message(only));
+                    if self.disc_picker.is_some() {
+                        self.disc_picker_key(code);
+                    } else {
+                        let now = self.born.elapsed().as_millis() as u64;
+                        // A pak board's PokeDaisy chip sits over mGBA's.
+                        let column = self.picker_three.is_some_and(|t| t.socket.is_none());
+                        if let Some(picker) = self.picker.as_mut() {
+                            match code {
+                                21 | 22 => {
+                                    let press = if code == 21 { Press::Left } else { Press::Right };
+                                    // A chip that stays on its one core: say why.
+                                    let to = if code == 21 { picker.left() } else { picker.right() };
+                                    if picker.press(press, now) == crate::core_picker::Outcome::Refused
+                                        && !picker.allows(to) {
+                                        if let Some(only) = picker.only_core() {
+                                            set_message(crate::core_picker::refusal_message(only));
+                                        }
                                     }
                                 }
+                                19 if column => { picker.press(Press::To(0), now); }
+                                20 if column => { picker.press(Press::To(1), now); }
+                                96 => self.seat_core_picker(),
+                                97 | 109 => { picker.press(Press::Back, now); }
+                                _ => {}
                             }
-                            19 if column => { picker.press(Press::To(0), now); }
-                            20 if column => { picker.press(Press::To(1), now); }
-                            96 => self.seat_core_picker(),
-                            97 | 109 => { picker.press(Press::Back, now); }
-                            _ => {}
                         }
                     }
                 },

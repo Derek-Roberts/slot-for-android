@@ -1003,7 +1003,11 @@ impl Engine {
             | ShelfOverlay::Organizer { .. } =>
                 self.draw_controls(out),
             ShelfOverlay::Core => {
-                self.draw_original_core_picker(out);
+                if self.disc_picker.is_some() {
+                    self.draw_disc_picker(out);
+                } else {
+                    self.draw_original_core_picker(out);
+                }
             }
             ShelfOverlay::States => {
                 // Rendered separately as full-screen original Slot Polaroids.

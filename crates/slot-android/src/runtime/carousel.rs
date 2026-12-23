@@ -314,7 +314,7 @@ impl Engine {
             // uploads until the carousel has settled.
             // The core picker lifts a clear cart's lid: its plastic without
             // the board is wanted at once, settled carousel or not.
-            let wants_material=(quiet || self.picker.is_some()) && sid==self.active && index==selected &&
+            let wants_material=(quiet || self.any_picker_open()) && sid==self.active && index==selected &&
                 self.shelves[sid].carts.get(index).is_some_and(slot_ui::is_clear) &&
                 self.clear_material.map(|m|m.key)!=Some((sid,index));
             if self.shelves[sid].face(index).is_some() {

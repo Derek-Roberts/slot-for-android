@@ -801,7 +801,7 @@ impl Engine {
     /// screen up, nothing else going on.
     fn share_can_listen(&self) -> bool {
         self.game.is_none() && !self.inserted && self.progress == 0.0
-            && self.overlay == ShelfOverlay::None && self.picker.is_none()
+            && self.overlay == ShelfOverlay::None && !self.any_picker_open()
             && self.collection_picker.is_none() && self.collection_edit.is_none()
             && !self.external_pending && !self.lid_covered && self.lid_t <= 0.0
             && self.share_out.is_none() && self.share.sending.is_none() && self.share.send_cart.is_none()
