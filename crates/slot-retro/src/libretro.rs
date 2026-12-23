@@ -15,8 +15,9 @@ use crate::sensors;
 
 const VIDEO_BYTES: usize = (GBA_W * GBA_H * 4) as usize;
 /// Largest frame a core hands over at its own size: SNES hi-res and PAL
-/// Mega Drive interlaced (512), PokeDaisy's widest canvas (640x480).
-const NATIVE_MAX: u32 = 640;
+/// Mega Drive interlaced (512), PokeDaisy's widest canvas (640x480), and
+/// PS1 interlaced hi-res (640x480 NTSC, 640x512 PAL).
+const NATIVE_MAX: u32 = 720;
 
 static LIVE: AtomicBool = AtomicBool::new(false);
 // Run-Ahead "second instance": one private prediction copy of the core,
@@ -69,6 +70,7 @@ struct Host {
     net: Link,
     net_peer: Option<u16>,
     audio_status: Option<AudioBufferStatusFn>,
+    disk_control: Option<DiskControlExtCallback>,
     options: std::collections::HashMap<String, std::ffi::CString>,
     options_dirty: bool,
     declared: std::collections::HashMap<String, Vec<String>>,
@@ -297,20 +299,90 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
             };
             with_host(|h| h.format = want).is_some()
         }
-        GET_SYSTEM_DIRECTORY | GET_SAVE_DIRECTORY => {
+        GET_SYSTEM_DIRECTORY | GET_SAVE_DIRECTORY | GET_CORE_ASSETS_DIRECTORY => {
             if data.is_null() {
                 return false;
             }
             with_host(|h| {
-                let dir = if cmd == GET_SYSTEM_DIRECTORY {
-                    &h.system_dir
-                } else {
+                let dir = if cmd == GET_SAVE_DIRECTORY {
                     &h.save_dir
+                } else {
+                    &h.system_dir
                 };
                 *(data as *mut *const c_char) = dir.as_ptr();
                 true
             })
             .unwrap_or(false)
+        }
+        GET_LANGUAGE => {
+            if data.is_null() {
+                return false;
+            }
+            // RETRO_LANGUAGE_ENGLISH = 0.
+            *(data as *mut c_uint) = 0;
+            true
+        }
+        GET_INPUT_BITMASKS | SET_CONTROLLER_INFO | SET_INPUT_DESCRIPTORS => true,
+        GET_CORE_OPTIONS_VERSION => {
+            if data.is_null() {
+                return false;
+            }
+            *(data as *mut c_uint) = 2;
+            true
+        }
+        SET_CORE_OPTIONS => {
+            let defs = data as *const CoreOptionDefinition;
+            store_core_options_v1(defs)
+        }
+        SET_CORE_OPTIONS_INTL => {
+            let defs = if data.is_null() {
+                ptr::null()
+            } else {
+                (*(data as *const CoreOptionsIntl)).us as *const CoreOptionDefinition
+            };
+            store_core_options_v1(defs)
+        }
+        SET_CORE_OPTIONS_V2 => {
+            let defs = if data.is_null() {
+                ptr::null()
+            } else {
+                (*(data as *const CoreOptionsV2)).definitions as *const CoreOptionV2Definition
+            };
+            store_core_options_v2(defs)
+        }
+        SET_CORE_OPTIONS_V2_INTL => {
+            let defs = if data.is_null() {
+                ptr::null()
+            } else {
+                let us = (*(data as *const CoreOptionsV2Intl)).us;
+                if us.is_null() {
+                    ptr::null()
+                } else {
+                    (*us).definitions as *const CoreOptionV2Definition
+                }
+            };
+            store_core_options_v2(defs)
+        }
+        GET_DISK_CONTROL_INTERFACE_VERSION => {
+            if data.is_null() {
+                return false;
+            }
+            *(data as *mut c_uint) = 1;
+            true
+        }
+        SET_DISK_CONTROL_INTERFACE => {
+            if data.is_null() {
+                return with_host(|h| h.disk_control = None).is_some();
+            }
+            let cb = ptr::read(data as *const DiskControlCallback);
+            with_host(|h| h.disk_control = Some(DiskControlExtCallback::from_legacy(cb))).is_some()
+        }
+        SET_DISK_CONTROL_EXT_INTERFACE => {
+            if data.is_null() {
+                return with_host(|h| h.disk_control = None).is_some();
+            }
+            let cb = ptr::read(data as *const DiskControlExtCallback);
+            with_host(|h| h.disk_control = Some(cb)).is_some()
         }
         SET_ROTATION => {
             if data.is_null() {
@@ -372,7 +444,11 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
         }
         SET_VARIABLES => {
             if data.is_null() {
-                return with_host(|h| h.declared.clear()).is_some();
+                return with_host(|h| {
+                    h.declared.clear();
+                    h.declared_desc.clear();
+                })
+                .is_some();
             }
             let mut list = std::collections::HashMap::new();
             let mut descs = std::collections::HashMap::new();
@@ -458,6 +534,160 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
 
 // gpSP 5819380c deliberately sets poll=NULL. In libretro's ABI it is an
 // OPTIONAL host poll callback; start/receive/stop are what actual games need.
+unsafe fn parse_option_values(values: &[CoreOptionValue; NUM_CORE_OPTION_VALUES_MAX]) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in values {
+        if entry.value.is_null() {
+            break;
+        }
+        if let Ok(value) = std::ffi::CStr::from_ptr(entry.value).to_str() {
+            out.push(value.to_string());
+        }
+    }
+    out
+}
+
+unsafe fn store_core_options_v1(defs: *const CoreOptionDefinition) -> bool {
+    if defs.is_null() {
+        return with_host(|h| {
+            h.declared.clear();
+            h.declared_desc.clear();
+        })
+        .is_some();
+    }
+    let mut list = std::collections::HashMap::new();
+    let mut descs = std::collections::HashMap::new();
+    let mut p = defs;
+    for _ in 0..4096 {
+        let def = &*p;
+        if def.key.is_null() {
+            break;
+        }
+        let Ok(key) = std::ffi::CStr::from_ptr(def.key).to_str() else {
+            break;
+        };
+        if !def.desc.is_null() {
+            if let Ok(desc) = std::ffi::CStr::from_ptr(def.desc).to_str() {
+                descs.insert(key.to_string(), desc.trim().to_string());
+            }
+        }
+        list.insert(key.to_string(), parse_option_values(&def.values));
+        p = p.add(1);
+    }
+    with_host(|h| {
+        h.declared = list;
+        h.declared_desc = descs;
+    })
+    .is_some()
+}
+
+unsafe fn store_core_options_v2(defs: *const CoreOptionV2Definition) -> bool {
+    if defs.is_null() {
+        return with_host(|h| {
+            h.declared.clear();
+            h.declared_desc.clear();
+        })
+        .is_some();
+    }
+    let mut list = std::collections::HashMap::new();
+    let mut descs = std::collections::HashMap::new();
+    let mut p = defs;
+    for _ in 0..4096 {
+        let def = &*p;
+        if def.key.is_null() {
+            break;
+        }
+        let Ok(key) = std::ffi::CStr::from_ptr(def.key).to_str() else {
+            break;
+        };
+        let desc_ptr = if !def.desc.is_null() {
+            def.desc
+        } else {
+            def.desc_categorized
+        };
+        if !desc_ptr.is_null() {
+            if let Ok(desc) = std::ffi::CStr::from_ptr(desc_ptr).to_str() {
+                descs.insert(key.to_string(), desc.trim().to_string());
+            }
+        }
+        list.insert(key.to_string(), parse_option_values(&def.values));
+        p = p.add(1);
+    }
+    with_host(|h| {
+        h.declared = list;
+        h.declared_desc = descs;
+    })
+    .is_some()
+}
+
+fn host_disc_count(host: &Host) -> usize {
+    host.disk_control
+        .as_ref()
+        .and_then(|cb| cb.get_num_images)
+        .map_or(0, |get_num| unsafe { get_num() as usize })
+}
+
+fn host_disc_index(host: &Host) -> usize {
+    host.disk_control
+        .as_ref()
+        .and_then(|cb| cb.get_image_index)
+        .map_or(0, |get_index| unsafe { get_index() as usize })
+}
+
+fn host_disc_label(host: &Host, index: usize) -> Option<String> {
+    let get_label = host.disk_control.as_ref()?.get_image_label?;
+    let mut buf = [0u8; 512];
+    let ok = unsafe { get_label(index as c_uint, buf.as_mut_ptr() as *mut c_char, buf.len()) };
+    if !ok {
+        return None;
+    }
+    if let Some(last) = buf.last_mut() {
+        *last = 0;
+    }
+    let text = std::ffi::CStr::from_bytes_until_nul(&buf)
+        .ok()?
+        .to_str()
+        .ok()?
+        .trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn host_swap_disc(host: &mut Host, index: usize) -> Result<(), CoreError> {
+    let Some(cb) = host.disk_control else {
+        return Err(CoreError::Unsupported("core has no disc tray".into()));
+    };
+    let Some(set_eject) = cb.set_eject_state else {
+        return Err(CoreError::Unsupported("core cannot open disc tray".into()));
+    };
+    let Some(set_index) = cb.set_image_index else {
+        return Err(CoreError::Unsupported("core cannot select disc".into()));
+    };
+    if let Some(get_num) = cb.get_num_images {
+        let count = unsafe { get_num() as usize };
+        if index >= count {
+            return Err(CoreError::State(format!(
+                "disc index {index} out of range (0..{count})"
+            )));
+        }
+    }
+    let _active = Active::bind(host);
+    let already_open = cb.get_eject_state.is_some_and(|get| unsafe { get() });
+    if !already_open && !unsafe { set_eject(true) } {
+        return Err(CoreError::State("failed to open disc tray".into()));
+    }
+    if !unsafe { set_index(index as c_uint) } {
+        let _ = unsafe { set_eject(false) };
+        return Err(CoreError::State(format!(
+            "failed to select disc {}",
+            index + 1
+        )));
+    }
+    if !unsafe { set_eject(false) } {
+        return Err(CoreError::State("failed to close disc tray".into()));
+    }
+    Ok(())
+}
+
 fn netpacket_ready(cb: &NetpacketCallback) -> bool {
     cb.start.is_some() && cb.receive.is_some() && cb.stop.is_some()
 }
@@ -749,6 +979,10 @@ unsafe extern "C" fn input_state(port: c_uint, device: c_uint, _index: c_uint, i
             }
         }).unwrap_or(0);
     }
+    if device == DEVICE_ANALOG {
+        // Phase 1 PS1 DualShock uses D-pad + rumble with centered analog axes.
+        return 0;
+    }
     if device != DEVICE_JOYPAD {
         return 0;
     }
@@ -807,7 +1041,7 @@ fn option_cheat_number(key: &str) -> u32 {
 pub struct LibretroCore {
     api: Api,
     is_gpsp: bool,
-    is_fbneo: bool,
+    is_swanstation: bool,
     gpsp_audio: Option<AudioSidecar>,
     gpsp_backend: Option<GpspBackendFn>,
     gpsp_last_backend: i32,
@@ -961,6 +1195,7 @@ impl LibretroCore {
         let is_gpsp = name == Some("libgpsp_libretro.so");
         let is_mgba = name == Some("libmgba_libretro.so");
         let is_pokedaisy = name == Some("libpokedaisy_libretro.so");
+        let is_swanstation = name.is_some_and(|n| n.contains("swanstation"));
         // mGBA sizes its audio ring after a ROM is loaded. Resolve its
         // private exports now, but allocate only after core.load_game().
         let mgba_audio_exports = if is_mgba {
@@ -1038,6 +1273,7 @@ impl LibretroCore {
             net: Link::default(),
             net_peer: None,
             audio_status: None,
+            disk_control: None,
             options: options.iter()
                 .filter_map(|(k, v)| Some((k.clone(), CString::new(v.as_str()).ok()?)))
                 .collect(),
@@ -1059,7 +1295,7 @@ impl LibretroCore {
         Ok(LibretroCore {
             api,
             is_gpsp,
-            is_fbneo: name == Some("libfbneo_libretro.so"),
+            is_swanstation,
             gpsp_audio,
             gpsp_backend,
             gpsp_last_backend: -1,
@@ -1245,6 +1481,8 @@ fn home_map(console: u32) -> Option<HomeMap> {
         // Arcade (FinalBurn Neo's Neo Geo): its 64 KiB 68000 RAM, as the
         // core hands it to RetroArch.
         27 => Some(HomeMap { ram: 0x10000, mirror_to: 0x10000, save_at: 0x10000, save_max: 0, bus: 0, host_words: true }),
+        // PlayStation 1: 2 MiB main RAM at address 0.
+        12 => Some(HomeMap { ram: 0x200000, mirror_to: 0x200000, save_at: 0x200000, save_max: 0, bus: 0, host_words: false }),
         _ => None,
     }
 }
@@ -1267,44 +1505,90 @@ fn cover(src: *const u8, len: usize, at: usize, ram: &mut [u8], coverage: &mut [
     filled
 }
 
+#[allow(clippy::too_many_arguments)]
+fn copy_home_map(
+    map: &HomeMap,
+    descriptors: &[MemoryDescriptor],
+    mut source: *const u8,
+    mut size: usize,
+    save: *const u8,
+    save_len: usize,
+    ram: &mut [u8],
+    coverage: &mut [u8],
+) -> usize {
+    let limit = map.save_at + map.save_max;
+    if ram.len() < limit || coverage.len() < limit {
+        return 0;
+    }
+    coverage[..limit].fill(0);
+    if source.is_null() || size == 0 {
+        // bsnes and others may only describe the work RAM in a memory map.
+        if let Some(desc) = descriptors
+            .iter()
+            .find(|d| !d.ptr.is_null() && d.start == map.bus && d.len >= map.ram)
+        {
+            source = unsafe { (desc.ptr as *const u8).add(desc.offset) };
+            size = map.ram;
+        }
+    }
+    if source.is_null() || size == 0 {
+        return 0;
+    }
+    let size = size.min(map.ram);
+    let mut filled = 0;
+    let mut at = 0;
+    while at < map.mirror_to {
+        filled += cover(source, size, at, ram, coverage);
+        at += map.ram;
+    }
+    let big = descriptors.iter().any(|d| {
+        d.flags & MEMDESC_BIGENDIAN != 0
+            && !d.ptr.is_null()
+            && unsafe { (d.ptr as *const u8).add(d.offset) } == source
+    });
+    if map.host_words && big {
+        let end = map.mirror_to.min(ram.len());
+        swap_words(&mut ram[..end]);
+    }
+    let save_size = save_len.min(map.save_max);
+    if save_size > 0 {
+        filled += cover(save, save_size, map.save_at, ram, coverage);
+    }
+    filled
+}
+
 impl LibretroCore {
     fn copy_home_achievement_map(&self, map: &HomeMap, ram: &mut [u8], coverage: &mut [u8]) -> usize {
-        let limit = map.save_at + map.save_max;
-        if ram.len() < limit || coverage.len() < limit { return 0; }
-        coverage[..limit].fill(0);
-        let mut source = unsafe { (self.api.get_memory_data)(MEMORY_SYSTEM_RAM) } as *const u8;
-        let mut size = unsafe { (self.api.get_memory_size)(MEMORY_SYSTEM_RAM) };
-        if source.is_null() || size == 0 {
-            // bsnes and others may only describe the work RAM in a memory map.
-            if let Some(desc) = self.host.memory.iter().find(|d| {
-                !d.ptr.is_null() && d.start == map.bus && d.len >= map.ram
-            }) {
-                source = unsafe { (desc.ptr as *const u8).add(desc.offset) };
-                size = map.ram;
-            }
-        }
-        if source.is_null() || size == 0 { return 0; }
-        let size = size.min(map.ram);
-        let mut filled = 0;
-        let mut at = 0;
-        while at < map.mirror_to {
-            filled += cover(source, size, at, ram, coverage);
-            at += map.ram;
-        }
-        let big = self.host.memory.iter().any(|d| {
-            d.flags & MEMDESC_BIGENDIAN != 0 && !d.ptr.is_null()
-                && unsafe { (d.ptr as *const u8).add(d.offset) } == source
-        });
-        if map.host_words && big {
-            let end = map.mirror_to.min(ram.len());
-            swap_words(&mut ram[..end]);
-        }
+        let source = unsafe { (self.api.get_memory_data)(MEMORY_SYSTEM_RAM) } as *const u8;
+        let size = unsafe { (self.api.get_memory_size)(MEMORY_SYSTEM_RAM) };
         let save = unsafe { (self.api.get_memory_data)(MEMORY_SAVE_RAM) } as *const u8;
-        let save_size = unsafe { (self.api.get_memory_size)(MEMORY_SAVE_RAM) }.min(map.save_max);
-        if save_size > 0 {
-            filled += cover(save, save_size, map.save_at, ram, coverage);
-        }
-        filled
+        let save_size = unsafe { (self.api.get_memory_size)(MEMORY_SAVE_RAM) };
+        copy_home_map(map, &self.host.memory, source, size, save, save_size, ram, coverage)
+    }
+}
+
+fn core_needs_fullpath(get_system_info: Option<unsafe extern "C" fn(*mut SystemInfo)>) -> bool {
+    get_system_info.is_some_and(|info| {
+        let mut out = SystemInfo {
+            library_name: ptr::null(),
+            library_version: ptr::null(),
+            valid_extensions: ptr::null(),
+            need_fullpath: false,
+            block_extract: false,
+        };
+        unsafe { info(&mut out) };
+        out.need_fullpath
+    })
+}
+
+fn read_rom_for_load(
+    rom: &Path,
+    get_system_info: Option<unsafe extern "C" fn(*mut SystemInfo)>,
+) -> Result<Vec<u8>, CoreError> {
+    if core_needs_fullpath(get_system_info) {
+        Ok(Vec::new())
+    } else {
+        Ok(std::fs::read(rom)?)
     }
 }
 
@@ -1392,19 +1676,10 @@ impl RetroCore for LibretroCore {
 
     fn load(&mut self, rom: &Path) -> Result<(), CoreError> {
         self.unload();
-        // FBNeo always opens its ZIP by path, so avoid reading a redundant
-        // archive into memory even for sets below 64 MiB. Other cores retain
-        // their existing small-ROM data path.
-        let big = std::fs::metadata(rom).is_ok_and(|m| m.len() > 64 << 20);
-        let fullpath = (self.is_fbneo || big) && self.api.get_system_info.is_some_and(|info| {
-            let mut out = SystemInfo {
-                library_name: ptr::null(), library_version: ptr::null(),
-                valid_extensions: ptr::null(), need_fullpath: false, block_extract: false,
-            };
-            unsafe { info(&mut out) };
-            out.need_fullpath
-        });
-        self.rom = if fullpath { Vec::new() } else { std::fs::read(rom)? };
+        // Always honor need_fullpath when the core reports it: small .cue/.m3u
+        // files and FBNeo archives must be opened by path rather than handed over
+        // as raw ROM buffers.
+        self.rom = read_rom_for_load(rom, self.api.get_system_info)?;
         self.rom_path = Some(
             CString::new(rom.as_os_str().as_encoded_bytes())
                 .map_err(|_| CoreError::Load("rom path contains a nul".into()))?,
@@ -1448,10 +1723,13 @@ impl RetroCore for LibretroCore {
             self.host.frame = (w, h);
             self.host.video = vec![0; (w * h * 4) as usize];
         }
+        let native = self.host.native;
+        let port0 = if self.is_swanstation { DEVICE_PSX_DUALSHOCK } else { DEVICE_JOYPAD };
         unsafe {
-            (self.api.set_controller_port_device)(0, DEVICE_JOYPAD);
+            let _a = Active::bind(&mut self.host);
+            (self.api.set_controller_port_device)(0, port0);
             // Home console Multiplayer plays the second player on port 2.
-            if self.host.native { (self.api.set_controller_port_device)(1, DEVICE_JOYPAD); }
+            if native { (self.api.set_controller_port_device)(1, DEVICE_JOYPAD); }
         }
         Ok(())
     }
@@ -1843,6 +2121,34 @@ impl RetroCore for LibretroCore {
         let _a = Active::bind(&mut self.host);
         unsafe { halt_link() };
     }
+
+    fn disc_count(&self) -> usize {
+        if !self.loaded {
+            return 0;
+        }
+        host_disc_count(&self.host)
+    }
+
+    fn disc_index(&self) -> usize {
+        if !self.loaded {
+            return 0;
+        }
+        host_disc_index(&self.host)
+    }
+
+    fn disc_label(&self, index: usize) -> Option<String> {
+        if !self.loaded {
+            return None;
+        }
+        host_disc_label(&self.host, index)
+    }
+
+    fn swap_disc(&mut self, index: usize) -> Result<(), CoreError> {
+        if !self.loaded {
+            return Err(CoreError::State("no game loaded".into()));
+        }
+        host_swap_disc(&mut self.host, index)
+    }
 }
 
 #[cfg(test)]
@@ -1886,6 +2192,7 @@ mod tests {
             net: Link::default(),
             net_peer: None,
             audio_status: None,
+            disk_control: None,
             options,
             options_dirty,
             declared: HashMap::new(),
@@ -3290,6 +3597,439 @@ mod tests {
         assert_eq!(&host.video[offset..offset + 4], &[0, 0, 255, 0]);
         assert_eq!(&host.video[offset + 4..offset + 8], &[255, 0, 0, 0]);
         assert_eq!(&host.video[0..4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn ps1_hi_res_native_frames_are_not_clipped() {
+        assert_eq!(NATIVE_MAX, 720);
+        let mut host = host_with(HashMap::new(), false);
+        host.native = true;
+        host.format = PixelFormat::Xrgb8888;
+        let frame = vec![0x42u8; 640 * 512 * 4];
+        {
+            let _active = Active::bind(&mut host);
+            unsafe { video_refresh(frame.as_ptr().cast(), 640, 512, 640 * 4) };
+        }
+        assert_eq!(host.frame, (640, 512));
+        assert_eq!(host.video.len(), 640 * 512 * 4);
+        assert_eq!(host.video[host.video.len() - 4], 0x42);
+    }
+
+    #[test]
+    fn ps1_l2_r2_r3_buttons_and_analog_axes_report_expected_state() {
+        assert_eq!(DEVICE_PSX_DUALSHOCK, 517);
+        let mut host = host_with(HashMap::new(), false);
+        host.inputs = [ButtonMask::L2 | ButtonMask::R2 | ButtonMask::R3, 0];
+        let _active = Active::bind(&mut host);
+
+        assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD, 0, 12) }, 1);
+        assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD, 0, 13) }, 1);
+        assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD, 0, 14) }, 0);
+        assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD, 0, 15) }, 1);
+        assert_eq!(
+            unsafe { input_state(0, DEVICE_JOYPAD, 0, JOYPAD_MASK) } as u16,
+            ButtonMask::L2 | ButtonMask::R2 | ButtonMask::R3
+        );
+        assert_eq!(unsafe { input_state(0, DEVICE_ANALOG, 0, 0) }, 0);
+        assert_eq!(unsafe { input_state(0, DEVICE_ANALOG, 1, 1) }, 0);
+    }
+
+    #[test]
+    fn swanstation_environment_queries_report_bitmasks_language_and_assets_dir() {
+        let mut host = host_with(HashMap::new(), false);
+        host.system_dir = CString::new("/data/bios").unwrap();
+        let _active = Active::bind(&mut host);
+
+        assert!(unsafe { environment(GET_INPUT_BITMASKS, ptr::null_mut()) });
+        assert!(unsafe { environment(SET_CONTROLLER_INFO, ptr::null_mut()) });
+        assert!(unsafe { environment(SET_INPUT_DESCRIPTORS, ptr::null_mut()) });
+
+        let mut lang: c_uint = 99;
+        assert!(unsafe { environment(GET_LANGUAGE, &mut lang as *mut c_uint as *mut c_void) });
+        assert_eq!(lang, 0);
+        assert!(!unsafe { environment(GET_LANGUAGE, ptr::null_mut()) });
+
+        let mut assets: *const c_char = ptr::null();
+        assert!(unsafe {
+            environment(
+                GET_CORE_ASSETS_DIRECTORY,
+                &mut assets as *mut *const c_char as *mut c_void,
+            )
+        });
+        assert_eq!(unsafe { CStr::from_ptr(assets) }.to_str().unwrap(), "/data/bios");
+
+        let mut opt_ver: c_uint = 0;
+        assert!(unsafe {
+            environment(
+                GET_CORE_OPTIONS_VERSION,
+                &mut opt_ver as *mut c_uint as *mut c_void,
+            )
+        });
+        assert_eq!(opt_ver, 2);
+
+        let mut disk_ver: c_uint = 0;
+        assert!(unsafe {
+            environment(
+                GET_DISK_CONTROL_INTERFACE_VERSION,
+                &mut disk_ver as *mut c_uint as *mut c_void,
+            )
+        });
+        assert_eq!(disk_ver, 1);
+    }
+
+    fn empty_option_values() -> [CoreOptionValue; NUM_CORE_OPTION_VALUES_MAX] {
+        [CoreOptionValue {
+            value: ptr::null(),
+            label: ptr::null(),
+        }; NUM_CORE_OPTION_VALUES_MAX]
+    }
+
+    #[test]
+    fn core_options_v1_and_v2_populate_declared_options_and_descriptions() {
+        let mut host = host_with(HashMap::new(), false);
+        let key = CString::new("swanstation_GPU_Renderer").unwrap();
+        let desc = CString::new("GPU Renderer").unwrap();
+        let v_sw = CString::new("Software").unwrap();
+        let v_hw = CString::new("Hardware").unwrap();
+        let mut values = empty_option_values();
+        values[0] = CoreOptionValue { value: v_sw.as_ptr(), label: v_sw.as_ptr() };
+        values[1] = CoreOptionValue { value: v_hw.as_ptr(), label: v_hw.as_ptr() };
+
+        let defs_v2 = [
+            CoreOptionV2Definition {
+                key: key.as_ptr(),
+                desc: desc.as_ptr(),
+                desc_categorized: ptr::null(),
+                info: ptr::null(),
+                info_categorized: ptr::null(),
+                category_key: ptr::null(),
+                values,
+                default_value: v_sw.as_ptr(),
+            },
+            CoreOptionV2Definition {
+                key: ptr::null(),
+                desc: ptr::null(),
+                desc_categorized: ptr::null(),
+                info: ptr::null(),
+                info_categorized: ptr::null(),
+                category_key: ptr::null(),
+                values: empty_option_values(),
+                default_value: ptr::null(),
+            },
+        ];
+        let mut v2 = CoreOptionsV2 {
+            categories: ptr::null_mut(),
+            definitions: defs_v2.as_ptr() as *mut CoreOptionV2Definition,
+        };
+        let mut v2_intl = CoreOptionsV2Intl {
+            us: &mut v2,
+            local: ptr::null_mut(),
+        };
+        {
+            let _active = Active::bind(&mut host);
+            assert!(unsafe {
+                environment(
+                    SET_CORE_OPTIONS_V2_INTL,
+                    &mut v2_intl as *mut CoreOptionsV2Intl as *mut c_void,
+                )
+            });
+        }
+        assert_eq!(
+            host.declared.get("swanstation_GPU_Renderer").map(Vec::as_slice),
+            Some(["Software".to_string(), "Hardware".to_string()].as_slice())
+        );
+        assert_eq!(
+            host.declared_desc.get("swanstation_GPU_Renderer").map(String::as_str),
+            Some("GPU Renderer")
+        );
+
+        // V1 INTL replaces declarations cleanly.
+        let key1 = CString::new("swanstation_CPU_ExecutionMode").unwrap();
+        let desc1 = CString::new("CPU Execution Mode").unwrap();
+        let v_rec = CString::new("Recompiler").unwrap();
+        let mut values1 = empty_option_values();
+        values1[0] = CoreOptionValue { value: v_rec.as_ptr(), label: ptr::null() };
+        let defs_v1 = [
+            CoreOptionDefinition {
+                key: key1.as_ptr(),
+                desc: desc1.as_ptr(),
+                info: ptr::null(),
+                values: values1,
+                default_value: v_rec.as_ptr(),
+            },
+            CoreOptionDefinition {
+                key: ptr::null(),
+                desc: ptr::null(),
+                info: ptr::null(),
+                values: empty_option_values(),
+                default_value: ptr::null(),
+            },
+        ];
+        let mut v1_intl = CoreOptionsIntl {
+            us: defs_v1.as_ptr() as *mut CoreOptionDefinition,
+            local: ptr::null_mut(),
+        };
+        {
+            let _active = Active::bind(&mut host);
+            assert!(unsafe {
+                environment(
+                    SET_CORE_OPTIONS_INTL,
+                    &mut v1_intl as *mut CoreOptionsIntl as *mut c_void,
+                )
+            });
+        }
+        assert_eq!(
+            host.declared.get("swanstation_CPU_ExecutionMode").map(Vec::as_slice),
+            Some(["Recompiler".to_string()].as_slice())
+        );
+        assert_eq!(
+            host.declared_desc.get("swanstation_CPU_ExecutionMode").map(String::as_str),
+            Some("CPU Execution Mode")
+        );
+        assert!(!host.declared.contains_key("swanstation_GPU_Renderer"));
+
+        {
+            let _active = Active::bind(&mut host);
+            assert!(unsafe { environment(SET_CORE_OPTIONS_V2, ptr::null_mut()) });
+        }
+        assert!(host.declared.is_empty());
+        assert!(host.declared_desc.is_empty());
+    }
+
+    thread_local! {
+        static TEST_DISK_EVENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static TEST_DISK_EJECTED: Cell<bool> = const { Cell::new(false) };
+        static TEST_DISK_INDEX: Cell<c_uint> = const { Cell::new(0) };
+        static TEST_DISK_FAIL_AT: Cell<u8> = const { Cell::new(0) };
+    }
+
+    fn reset_test_disk(index: c_uint, fail_at: u8) {
+        TEST_DISK_EVENTS.with(|e| e.borrow_mut().clear());
+        TEST_DISK_EJECTED.with(|e| e.set(false));
+        TEST_DISK_INDEX.with(|i| i.set(index));
+        TEST_DISK_FAIL_AT.with(|f| f.set(fail_at));
+    }
+
+    unsafe extern "C" fn test_set_eject(ejected: bool) -> bool {
+        TEST_DISK_EVENTS.with(|e| e.borrow_mut().push(format!("eject:{ejected}")));
+        let fail = TEST_DISK_FAIL_AT.with(Cell::get);
+        if (ejected && fail == 1) || (!ejected && fail == 3) {
+            return false;
+        }
+        TEST_DISK_EJECTED.with(|s| s.set(ejected));
+        true
+    }
+
+    unsafe extern "C" fn test_get_eject() -> bool {
+        TEST_DISK_EJECTED.with(Cell::get)
+    }
+
+    unsafe extern "C" fn test_get_index() -> c_uint {
+        TEST_DISK_INDEX.with(Cell::get)
+    }
+
+    unsafe extern "C" fn test_set_index(index: c_uint) -> bool {
+        TEST_DISK_EVENTS.with(|e| e.borrow_mut().push(format!("index:{index}")));
+        if TEST_DISK_FAIL_AT.with(Cell::get) == 2 || !TEST_DISK_EJECTED.with(Cell::get) {
+            return false;
+        }
+        TEST_DISK_INDEX.with(|i| i.set(index));
+        true
+    }
+
+    unsafe extern "C" fn test_get_num_images() -> c_uint {
+        3
+    }
+
+    unsafe extern "C" fn test_get_image_label(
+        index: c_uint,
+        label: *mut c_char,
+        len: usize,
+    ) -> bool {
+        if label.is_null() || len == 0 || index >= 3 {
+            return false;
+        }
+        let text = format!("Disc {}", index + 1);
+        let bytes = text.as_bytes();
+        let n = bytes.len().min(len - 1);
+        ptr::copy_nonoverlapping(bytes.as_ptr(), label as *mut u8, n);
+        *(label as *mut u8).add(n) = 0;
+        true
+    }
+
+    #[test]
+    fn disk_control_ext_reads_labels_and_swaps_in_eject_select_close_order() {
+        reset_test_disk(0, 0);
+        let mut host = host_with(HashMap::new(), false);
+        let cb = DiskControlExtCallback {
+            set_eject_state: Some(test_set_eject),
+            get_eject_state: Some(test_get_eject),
+            get_image_index: Some(test_get_index),
+            set_image_index: Some(test_set_index),
+            get_num_images: Some(test_get_num_images),
+            replace_image_index: None,
+            add_image_index: None,
+            set_initial_image: None,
+            get_image_path: None,
+            get_image_label: Some(test_get_image_label),
+        };
+        {
+            let _active = Active::bind(&mut host);
+            assert!(unsafe {
+                environment(
+                    SET_DISK_CONTROL_EXT_INTERFACE,
+                    &cb as *const DiskControlExtCallback as *mut c_void,
+                )
+            });
+        }
+        assert_eq!(host_disc_count(&host), 3);
+        assert_eq!(host_disc_index(&host), 0);
+        assert_eq!(host_disc_label(&host, 1).as_deref(), Some("Disc 2"));
+        assert_eq!(host_disc_label(&host, 5), None);
+
+        host_swap_disc(&mut host, 2).expect("disc swap should succeed");
+        assert_eq!(host_disc_index(&host), 2);
+        assert!(!TEST_DISK_EJECTED.with(Cell::get));
+        TEST_DISK_EVENTS.with(|e| {
+            assert_eq!(e.borrow().as_slice(), &["eject:true", "index:2", "eject:false"]);
+        });
+
+        // Out-of-range index fails without touching the tray.
+        reset_test_disk(2, 0);
+        assert!(matches!(host_swap_disc(&mut host, 3), Err(CoreError::State(_))));
+        TEST_DISK_EVENTS.with(|e| assert!(e.borrow().is_empty()));
+
+        // Selecting failure closes the tray again and returns an error.
+        reset_test_disk(0, 2);
+        assert!(matches!(host_swap_disc(&mut host, 1), Err(CoreError::State(_))));
+        assert!(!TEST_DISK_EJECTED.with(Cell::get));
+        TEST_DISK_EVENTS.with(|e| {
+            assert_eq!(e.borrow().as_slice(), &["eject:true", "index:1", "eject:false"]);
+        });
+
+        // Failing open or close reports CoreError::State.
+        reset_test_disk(0, 1);
+        assert!(matches!(host_swap_disc(&mut host, 1), Err(CoreError::State(_))));
+        reset_test_disk(0, 3);
+        assert!(matches!(host_swap_disc(&mut host, 1), Err(CoreError::State(_))));
+
+        // Legacy SET_DISK_CONTROL_INTERFACE and NULL withdrawal work cleanly.
+        let legacy = DiskControlCallback {
+            set_eject_state: Some(test_set_eject),
+            get_eject_state: Some(test_get_eject),
+            get_image_index: Some(test_get_index),
+            set_image_index: Some(test_set_index),
+            get_num_images: Some(test_get_num_images),
+            replace_image_index: None,
+            add_image_index: None,
+        };
+        {
+            let _active = Active::bind(&mut host);
+            assert!(unsafe {
+                environment(
+                    SET_DISK_CONTROL_INTERFACE,
+                    &legacy as *const DiskControlCallback as *mut c_void,
+                )
+            });
+        }
+        assert_eq!(host_disc_count(&host), 3);
+        assert_eq!(host_disc_label(&host, 0), None);
+        {
+            let _active = Active::bind(&mut host);
+            assert!(unsafe { environment(SET_DISK_CONTROL_EXT_INTERFACE, ptr::null_mut()) });
+        }
+        assert_eq!(host_disc_count(&host), 0);
+        assert!(matches!(host_swap_disc(&mut host, 0), Err(CoreError::Unsupported(_))));
+    }
+
+    unsafe extern "C" fn test_system_info_fullpath(out: *mut SystemInfo) {
+        (*out).need_fullpath = true;
+    }
+
+    unsafe extern "C" fn test_system_info_buffer(out: *mut SystemInfo) {
+        (*out).need_fullpath = false;
+    }
+
+    #[test]
+    fn small_cue_and_m3u_files_honor_need_fullpath_without_loading_raw_bytes() {
+        let dir = std::env::temp_dir().join(format!("slot-retro-fullpath-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cue = dir.join("game.cue");
+        let m3u = dir.join("game.m3u");
+        std::fs::write(&cue, b"FILE \"game.bin\" BINARY\n  TRACK 01 MODE2/2352\n").unwrap();
+        std::fs::write(&m3u, b"disc1.chd\ndisc2.chd\n").unwrap();
+
+        assert!(read_rom_for_load(&cue, Some(test_system_info_fullpath)).unwrap().is_empty());
+        assert!(read_rom_for_load(&m3u, Some(test_system_info_fullpath)).unwrap().is_empty());
+        assert!(!read_rom_for_load(&cue, Some(test_system_info_buffer)).unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ps1_home_map_copies_full_two_megabytes_of_ram() {
+        let map = home_map(12).expect("PS1 console 12 must be mapped");
+        assert_eq!(map.ram, 0x200000);
+        assert_eq!(map.mirror_to, 0x200000);
+        assert_eq!(map.save_at, 0x200000);
+        assert_eq!(map.save_max, 0);
+        assert_eq!(map.bus, 0);
+        assert!(!map.host_words);
+
+        let mut psx_ram = vec![0x5Au8; 0x200000];
+        psx_ram[0] = 0x11;
+        psx_ram[0x1FFFFF] = 0xEE;
+        let mut ram = vec![0u8; 0x200000];
+        let mut coverage = vec![0u8; 0x200000];
+        let filled = copy_home_map(
+            &map,
+            &[],
+            psx_ram.as_ptr(),
+            psx_ram.len(),
+            ptr::null(),
+            0,
+            &mut ram,
+            &mut coverage,
+        );
+        assert_eq!(filled, 0x200000);
+        assert_eq!(ram[0], 0x11);
+        assert_eq!(ram[0x1FFFFF], 0xEE);
+        assert_eq!(coverage[0], 1);
+        assert_eq!(coverage[0x1FFFFF], 1);
+
+        // Descriptor fallback also covers all 2 MiB when MEMORY_SYSTEM_RAM is absent.
+        let desc = test_ra_descriptor(&mut psx_ram, 0, 0, 0x200000);
+        ram.fill(0);
+        coverage.fill(0);
+        let filled_desc = copy_home_map(
+            &map,
+            &[desc],
+            ptr::null(),
+            0,
+            ptr::null(),
+            0,
+            &mut ram,
+            &mut coverage,
+        );
+        assert_eq!(filled_desc, 0x200000);
+        assert_eq!(ram[0x1FFFFF], 0xEE);
+
+        // Undersized snapshot buffers safely refuse rather than truncating.
+        let mut small_ram = vec![0u8; 0x40000];
+        let mut small_cov = vec![0u8; 0x40000];
+        assert_eq!(
+            copy_home_map(
+                &map,
+                &[],
+                psx_ram.as_ptr(),
+                psx_ram.len(),
+                ptr::null(),
+                0,
+                &mut small_ram,
+                &mut small_cov,
+            ),
+            0
+        );
     }
 
 }

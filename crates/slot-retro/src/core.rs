@@ -23,8 +23,11 @@ impl ButtonMask {
     pub const X: u16 = 1 << 9;
     pub const L: u16 = 1 << 10;
     pub const R: u16 = 1 << 11;
+    pub const L2: u16 = 1 << 12;
+    pub const R2: u16 = 1 << 13;
     /// The left stick click: PokeDaisy's quick menu.
     pub const L3: u16 = 1 << 14;
+    pub const R3: u16 = 1 << 15;
 
     pub fn without_turbo(self) -> ButtonMask {
         ButtonMask(self.0 & !(Self::X | Self::Y))
@@ -233,6 +236,16 @@ pub trait RetroCore: Send {
     }
     fn pump_link(&mut self) {}
     fn stop_link(&mut self) {}
+    /// Number of discs in the core's tray (0 when the core has no disc control).
+    fn disc_count(&self) -> usize { 0 }
+    /// Zero-based index of the currently inserted disc.
+    fn disc_index(&self) -> usize { 0 }
+    /// Human-readable label for a disc slot, when the core exposes one.
+    fn disc_label(&self, _index: usize) -> Option<String> { None }
+    /// Eject the current disc, select `index`, and close the tray.
+    fn swap_disc(&mut self, _index: usize) -> Result<(), CoreError> {
+        Err(CoreError::Unsupported("core has no disc tray".into()))
+    }
 }
 
 #[cfg(test)]
@@ -280,5 +293,31 @@ mod tests {
         let mut core = Recorder::default();
         core.run_frame_linked(ButtonMask(ButtonMask::A), ButtonMask(ButtonMask::B));
         assert_eq!(core.0, vec![ButtonMask(ButtonMask::A)]);
+    }
+
+    #[test]
+    fn button_mask_l2_r2_r3_match_libretro_joypad_bits_and_survive_turbo() {
+        assert_eq!(ButtonMask::L2, 1 << 12);
+        assert_eq!(ButtonMask::R2, 1 << 13);
+        assert_eq!(ButtonMask::L3, 1 << 14);
+        assert_eq!(ButtonMask::R3, 1 << 15);
+        let held = ButtonMask(ButtonMask::L2 | ButtonMask::R2 | ButtonMask::R3 | ButtonMask::X);
+        assert_eq!(
+            held.without_turbo(),
+            ButtonMask(ButtonMask::L2 | ButtonMask::R2 | ButtonMask::R3)
+        );
+        assert_eq!(
+            held.turbo(0),
+            ButtonMask(ButtonMask::L2 | ButtonMask::R2 | ButtonMask::R3 | ButtonMask::A)
+        );
+    }
+
+    #[test]
+    fn cartridge_core_defaults_report_no_disc_tray() {
+        let mut core = Recorder::default();
+        assert_eq!(core.disc_count(), 0);
+        assert_eq!(core.disc_index(), 0);
+        assert_eq!(core.disc_label(0), None);
+        assert!(matches!(core.swap_disc(0), Err(CoreError::Unsupported(_))));
     }
 }

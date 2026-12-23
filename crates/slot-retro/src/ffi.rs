@@ -14,15 +14,28 @@ pub const GET_CAN_DUPE: c_uint = 3;
 pub const SHUTDOWN: c_uint = 7;
 pub const GET_SYSTEM_DIRECTORY: c_uint = 9;
 pub const SET_PIXEL_FORMAT: c_uint = 10;
+pub const SET_INPUT_DESCRIPTORS: c_uint = 11;
+pub const SET_DISK_CONTROL_INTERFACE: c_uint = 13;
 pub const GET_VARIABLE: c_uint = 15;
 pub const SET_VARIABLES: c_uint = 16;
 pub const GET_VARIABLE_UPDATE: c_uint = 17;
 pub const GET_RUMBLE_INTERFACE: c_uint = 23;
 pub const GET_SENSOR_INTERFACE: c_uint = 25 | 0x10000;
 pub const GET_LOG_INTERFACE: c_uint = 27;
+pub const GET_CORE_ASSETS_DIRECTORY: c_uint = 30;
 pub const GET_SAVE_DIRECTORY: c_uint = 31;
 pub const SET_SYSTEM_AV_INFO: c_uint = 32;
+pub const SET_CONTROLLER_INFO: c_uint = 35;
 pub const SET_GEOMETRY: c_uint = 37;
+pub const GET_LANGUAGE: c_uint = 39;
+pub const GET_INPUT_BITMASKS: c_uint = 51 | 0x10000;
+pub const GET_CORE_OPTIONS_VERSION: c_uint = 52;
+pub const SET_CORE_OPTIONS: c_uint = 53;
+pub const SET_CORE_OPTIONS_INTL: c_uint = 54;
+pub const GET_DISK_CONTROL_INTERFACE_VERSION: c_uint = 57;
+pub const SET_DISK_CONTROL_EXT_INTERFACE: c_uint = 58;
+pub const SET_CORE_OPTIONS_V2: c_uint = 67;
+pub const SET_CORE_OPTIONS_V2_INTL: c_uint = 68;
 // Libretro memory descriptors are borrowed pointers owned by the native core.
 pub const SET_MEMORY_MAPS: c_uint = 36 | 0x10000;
 
@@ -97,6 +110,9 @@ pub const PIXEL_FORMAT_0RGB1555: c_uint = 0;
 pub const PIXEL_FORMAT_XRGB8888: c_uint = 1;
 pub const PIXEL_FORMAT_RGB565: c_uint = 2;
 pub const DEVICE_JOYPAD: c_uint = 1;
+pub const DEVICE_ANALOG: c_uint = 5;
+/// RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1): PlayStation DualShock.
+pub const DEVICE_PSX_DUALSHOCK: c_uint = (2 << 8) | DEVICE_ANALOG;
 /// A touchscreen: X and Y from -0x7fff to 0x7fff over the picture, PRESSED.
 pub const DEVICE_POINTER: c_uint = 6;
 pub const POINTER_X: c_uint = 0;
@@ -160,6 +176,116 @@ pub struct SystemAvInfo {
 pub struct Variable {
     pub key: *const c_char,
     pub value: *const c_char,
+}
+
+pub const NUM_CORE_OPTION_VALUES_MAX: usize = 128;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CoreOptionValue {
+    pub value: *const c_char,
+    pub label: *const c_char,
+}
+
+#[repr(C)]
+pub struct CoreOptionDefinition {
+    pub key: *const c_char,
+    pub desc: *const c_char,
+    pub info: *const c_char,
+    pub values: [CoreOptionValue; NUM_CORE_OPTION_VALUES_MAX],
+    pub default_value: *const c_char,
+}
+
+#[repr(C)]
+pub struct CoreOptionsIntl {
+    pub us: *mut CoreOptionDefinition,
+    pub local: *mut CoreOptionDefinition,
+}
+
+#[repr(C)]
+pub struct CoreOptionV2Category {
+    pub key: *const c_char,
+    pub desc: *const c_char,
+    pub info: *const c_char,
+}
+
+#[repr(C)]
+pub struct CoreOptionV2Definition {
+    pub key: *const c_char,
+    pub desc: *const c_char,
+    pub desc_categorized: *const c_char,
+    pub info: *const c_char,
+    pub info_categorized: *const c_char,
+    pub category_key: *const c_char,
+    pub values: [CoreOptionValue; NUM_CORE_OPTION_VALUES_MAX],
+    pub default_value: *const c_char,
+}
+
+#[repr(C)]
+pub struct CoreOptionsV2 {
+    pub categories: *mut CoreOptionV2Category,
+    pub definitions: *mut CoreOptionV2Definition,
+}
+
+#[repr(C)]
+pub struct CoreOptionsV2Intl {
+    pub us: *mut CoreOptionsV2,
+    pub local: *mut CoreOptionsV2,
+}
+
+pub type SetEjectStateFn = unsafe extern "C" fn(bool) -> bool;
+pub type GetEjectStateFn = unsafe extern "C" fn() -> bool;
+pub type GetImageIndexFn = unsafe extern "C" fn() -> c_uint;
+pub type SetImageIndexFn = unsafe extern "C" fn(c_uint) -> bool;
+pub type GetNumImagesFn = unsafe extern "C" fn() -> c_uint;
+pub type ReplaceImageIndexFn = unsafe extern "C" fn(c_uint, *const GameInfo) -> bool;
+pub type AddImageIndexFn = unsafe extern "C" fn() -> bool;
+pub type SetInitialImageFn = unsafe extern "C" fn(c_uint, *const c_char) -> bool;
+pub type GetImagePathFn = unsafe extern "C" fn(c_uint, *mut c_char, usize) -> bool;
+pub type GetImageLabelFn = unsafe extern "C" fn(c_uint, *mut c_char, usize) -> bool;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DiskControlCallback {
+    pub set_eject_state: Option<SetEjectStateFn>,
+    pub get_eject_state: Option<GetEjectStateFn>,
+    pub get_image_index: Option<GetImageIndexFn>,
+    pub set_image_index: Option<SetImageIndexFn>,
+    pub get_num_images: Option<GetNumImagesFn>,
+    pub replace_image_index: Option<ReplaceImageIndexFn>,
+    pub add_image_index: Option<AddImageIndexFn>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DiskControlExtCallback {
+    pub set_eject_state: Option<SetEjectStateFn>,
+    pub get_eject_state: Option<GetEjectStateFn>,
+    pub get_image_index: Option<GetImageIndexFn>,
+    pub set_image_index: Option<SetImageIndexFn>,
+    pub get_num_images: Option<GetNumImagesFn>,
+    pub replace_image_index: Option<ReplaceImageIndexFn>,
+    pub add_image_index: Option<AddImageIndexFn>,
+    pub set_initial_image: Option<SetInitialImageFn>,
+    pub get_image_path: Option<GetImagePathFn>,
+    pub get_image_label: Option<GetImageLabelFn>,
+}
+
+impl DiskControlExtCallback {
+    pub fn from_legacy(cb: DiskControlCallback) -> Self {
+        Self {
+            set_eject_state: cb.set_eject_state,
+            get_eject_state: cb.get_eject_state,
+            get_image_index: cb.get_image_index,
+            set_image_index: cb.set_image_index,
+            get_num_images: cb.get_num_images,
+            replace_image_index: cb.replace_image_index,
+            add_image_index: cb.add_image_index,
+            set_initial_image: None,
+            get_image_path: None,
+            get_image_label: None,
+        }
+    }
 }
 
 #[repr(C)]
