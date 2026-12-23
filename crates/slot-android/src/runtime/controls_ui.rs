@@ -375,10 +375,14 @@ impl Engine {
                     self.hk_listen_mod = false;
                 }
             }
-            match self.pad_held.release(device, held) {
-                Some(Sink::Slot(slot)) => self.handle(Input::Key(slot, false)),
-                Some(Sink::Port2(slot)) => self.release_port2(slot),
-                Some(Sink::Nowhere) | None => {}
+            if let Some(sink) = self.pad_held.release(device, held) {
+                if !self.pad_held.has_sink(sink) {
+                    match sink {
+                        Sink::Slot(slot) => self.handle(Input::Key(slot, false)),
+                        Sink::Port2(slot) => self.release_port2(slot),
+                        Sink::Nowhere => {}
+                    }
+                }
             }
             return;
         }
@@ -567,10 +571,12 @@ impl Engine {
         self.refresh_sticks();
         for device in gone {
             for sink in self.pad_held.drop_device(device.id) {
-                match sink {
-                    Sink::Slot(slot) => self.handle(Input::Key(slot, false)),
-                    Sink::Port2(slot) => self.release_port2(slot),
-                    Sink::Nowhere => {}
+                if !self.pad_held.has_sink(sink) {
+                    match sink {
+                        Sink::Slot(slot) => self.handle(Input::Key(slot, false)),
+                        Sink::Port2(slot) => self.release_port2(slot),
+                        Sink::Nowhere => {}
+                    }
                 }
             }
             if self.pad_connected(&device.fp) { continue; }

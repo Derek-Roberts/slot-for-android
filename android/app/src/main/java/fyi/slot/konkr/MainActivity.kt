@@ -541,11 +541,16 @@ open class MainActivity : Activity() {
     @Volatile internal var raSwapLoopApplied = false
     // Last D-pad hat position (-1, 0, 1) of each controller reporting one.
     internal val hats = HashMap<Int, IntArray>()
+    // Per-device fusion of analog L2/R2 trigger axes with digital L2/R2 keys.
+    internal val analogTriggers = AnalogTriggers()
     // Controllers last sent to slot. (nativeControllers), by device id.
     internal val knownControllers = HashSet<Int>()
     internal val controllerListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = pushControllers()
-        override fun onInputDeviceRemoved(deviceId: Int) = pushControllers()
+        override fun onInputDeviceRemoved(deviceId: Int) {
+            analogTriggers.removeDevice(deviceId)
+            pushControllers()
+        }
         override fun onInputDeviceChanged(deviceId: Int) = pushControllers()
     }
     internal var stickForwarded = false
@@ -1390,7 +1395,7 @@ open class MainActivity : Activity() {
             EmulationDiagnostics.input(keyCode, true, event, keyCode)
             warmedCandidate.set(null)
             wakeCarouselRender()
-            sendKey(event, keyCode, true, fromStick(event))
+            sendPadButton(event, keyCode, true)
         }
         return true
     }
@@ -1492,8 +1497,12 @@ open class MainActivity : Activity() {
         val device = event.device
         if (event.action != MotionEvent.ACTION_MOVE ||
             !event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
-            device?.getMotionRange(MotionEvent.AXIS_HAT_X) == null
+            device == null
         ) return super.onGenericMotionEvent(event)
+        pollAnalogTriggers(event, device)
+        if (device.getMotionRange(MotionEvent.AXIS_HAT_X) == null) {
+            return super.onGenericMotionEvent(event)
+        }
         fun axis(value: Float) = if (value <= -0.5f) -1 else if (value >= 0.5f) 1 else 0
         val x = axis(event.getAxisValue(MotionEvent.AXIS_HAT_X))
         val y = axis(event.getAxisValue(MotionEvent.AXIS_HAT_Y))
@@ -1586,7 +1595,7 @@ open class MainActivity : Activity() {
         EmulationDiagnostics.input(keyCode, false, event, keyCode)
         warmedCandidate.set(null)
         wakeCarouselRender()
-        sendKey(event, keyCode, false, fromStick(event))
+        sendPadButton(event, keyCode, false)
         return true
     }
 
@@ -1849,6 +1858,7 @@ open class MainActivity : Activity() {
         view.onPause()
         // The final SRAM write above can enqueue a RetroArch/Sync export.
         drainPendingSaveFlush()
+        analogTriggers.reset()
         nativeResetInput()
     }
 

@@ -76,6 +76,71 @@ internal fun MainActivity.sendKey(event: InputEvent, code: Int, pressed: Boolean
     nativePadKey(event.deviceId, code, pressed, stick)
 }
 
+/** Route a physical gamepad KeyEvent, fusing digital L2/R2 keys with analog
+ *  trigger axes so hybrid controllers never double-fire or release early. */
+internal fun MainActivity.sendPadButton(event: KeyEvent, keyCode: Int, pressed: Boolean) {
+    if ((keyCode == KeyEvent.KEYCODE_BUTTON_L2 || keyCode == KeyEvent.KEYCODE_BUTTON_R2) &&
+        controllerOf(event) != null
+    ) {
+        val effective = analogTriggers.onKey(event.deviceId, keyCode, pressed) ?: return
+        sendKey(event, keyCode, effective)
+        return
+    }
+    sendKey(event, keyCode, pressed, fromStick(event))
+}
+
+/** Read analog L2/R2 trigger axes (AXIS_LTRIGGER/AXIS_BRAKE, AXIS_RTRIGGER/AXIS_GAS)
+ *  from joystick MotionEvents without disturbing D-pad hat or left-stick handling. */
+internal fun MainActivity.pollAnalogTriggers(event: MotionEvent, device: InputDevice) {
+    fun hasAxis(axis: Int): Boolean =
+        device.getMotionRange(axis, event.source) != null || device.getMotionRange(axis) != null
+
+    val hasLTrigger = hasAxis(MotionEvent.AXIS_LTRIGGER)
+    val hasBrake = hasAxis(MotionEvent.AXIS_BRAKE)
+    val hasRTrigger = hasAxis(MotionEvent.AXIS_RTRIGGER)
+    val hasGas = hasAxis(MotionEvent.AXIS_GAS)
+    if (!hasLTrigger && !hasBrake && !hasRTrigger && !hasGas) return
+
+    fun readTrigger(aAxis: Int, hasA: Boolean, bAxis: Int, hasB: Boolean, historyIndex: Int): Float {
+        fun read(axis: Int, present: Boolean): Float =
+            if (!present) Float.NaN
+            else if (historyIndex < 0) event.getAxisValue(axis)
+            else event.getHistoricalAxisValue(axis, historyIndex)
+        val a = read(aAxis, hasA)
+        val b = read(bAxis, hasB)
+        return when {
+            !a.isNaN() && !b.isNaN() -> maxOf(a, b)
+            !a.isNaN() -> a
+            else -> b
+        }
+    }
+
+    var changed = false
+    fun sample(historyIndex: Int) {
+        val l2 = readTrigger(MotionEvent.AXIS_LTRIGGER, hasLTrigger, MotionEvent.AXIS_BRAKE, hasBrake, historyIndex)
+        analogTriggers.onAxis(event.deviceId, 0, l2)?.let { pressed ->
+            if (!changed) {
+                warmedCandidate.set(null)
+                wakeCarouselRender()
+                changed = true
+            }
+            sendKey(event, KeyEvent.KEYCODE_BUTTON_L2, pressed)
+        }
+        val r2 = readTrigger(MotionEvent.AXIS_RTRIGGER, hasRTrigger, MotionEvent.AXIS_GAS, hasGas, historyIndex)
+        analogTriggers.onAxis(event.deviceId, 1, r2)?.let { pressed ->
+            if (!changed) {
+                warmedCandidate.set(null)
+                wakeCarouselRender()
+                changed = true
+            }
+            sendKey(event, KeyEvent.KEYCODE_BUTTON_R2, pressed)
+        }
+    }
+
+    for (i in 0 until event.historySize) sample(i)
+    sample(-1)
+}
+
 /** A D-pad key Android made from a controller's left stick. */
 internal fun MainActivity.fromStick(event: KeyEvent): Boolean =
     (event.flags and KeyEvent.FLAG_FALLBACK) != 0 &&

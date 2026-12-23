@@ -418,6 +418,12 @@ impl Held {
     }
 
     pub fn holds(&self, device: i32, code: i32) -> bool { self.keys.contains_key(&(device, code)) }
+
+    /// True when another physical key (e.g. D-pad alongside left stick) still
+    /// drives the same logical sink.
+    pub fn has_sink(&self, sink: Sink) -> bool {
+        self.keys.values().any(|&held| held == sink)
+    }
 }
 
 /// A Map (one slot. button of a port's controller) or a Detect (whichever
@@ -2156,5 +2162,32 @@ mod tests {
         assert_eq!(layout.apply(bit::START, 0), bit::START, "START");
         // Six-button C/Z bits never trigger PS1 L2/R2.
         assert_eq!(layout.apply(bit::C | bit::Z, 0), 0);
+        // Simultaneous D-pad + L2/R2 + face button all pass through together.
+        assert_eq!(
+            layout.apply(bit::RIGHT | bit::UP | bit::SLOT_L2 | bit::SLOT_R2 | bit::B, 0),
+            bit::RIGHT | bit::UP | bit::L2 | bit::R2 | bit::B
+        );
+    }
+
+    #[test]
+    fn held_keeps_sink_pressed_while_another_input_source_holds_it() {
+        let mut held = Held::default();
+        let right = Sink::Slot(22);
+        let r2 = Sink::Slot(105);
+        // D-pad Right (22), Left Stick Right (22 | (1 << 20)), and R2 (105) all held.
+        held.press(7, 22, right);
+        held.press(7, 22 | (1 << 20), right);
+        held.press(7, 105, r2);
+        // Releasing stick Right leaves D-pad Right still holding Sink::Slot(22).
+        assert_eq!(held.release(7, 22 | (1 << 20)), Some(right));
+        assert!(held.has_sink(right));
+        assert!(held.has_sink(r2));
+        // Releasing R2 leaves Right unaffected and drops R2 cleanly.
+        assert_eq!(held.release(7, 105), Some(r2));
+        assert!(!held.has_sink(r2));
+        assert!(held.has_sink(right));
+        // Releasing D-pad Right finally releases Sink::Slot(22).
+        assert_eq!(held.release(7, 22), Some(right));
+        assert!(!held.has_sink(right));
     }
 }

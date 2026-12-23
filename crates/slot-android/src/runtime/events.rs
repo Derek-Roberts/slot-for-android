@@ -128,6 +128,8 @@ impl Engine {
         self.menu_back_hold = None;
         self.menu_held = None;
         self.buttons = 0;
+        self.unseen_presses = 0;
+        self.held_releases = 0;
         // Nor of SELECT, the Hotkey Button or a controller's keys
         // (#138): a release lost while away left them held.
         self.select_physical = false;
@@ -407,6 +409,8 @@ impl Engine {
         SAMPLE_RATE.store(0, Ordering::Release);
         AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.buttons = 0;
+        self.unseen_presses = 0;
+        self.held_releases = 0;
         self.awaiting_game = false;
         self.inserted = false;
         self.overlay = ShelfOverlay::None;
