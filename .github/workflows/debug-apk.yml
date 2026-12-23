@@ -1,4 +1,4 @@
-name: ARM64 Debug APK (Open-Source Cores + SwanStation)
+name: ARM64 Debug APK (Open-Source Cores + SwanStation & PCSX ReARMed)
 
 on:
   workflow_dispatch:
@@ -96,7 +96,7 @@ jobs:
         if: steps.cores.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
-          for core in fceumm nestopia snes9x bsnes genesis_plus_gx picodrive gearsystem mednafen_ngp race mednafen_wswan handy mednafen_lynx pokemini fake08 fbneo geolith mednafen_pce_fast mednafen_pce; do
+          for core in fceumm nestopia snes9x bsnes genesis_plus_gx picodrive gearsystem mednafen_ngp race mednafen_wswan handy mednafen_lynx pokemini fake08 fbneo geolith mednafen_pce_fast mednafen_pce pcsx_rearmed; do
             bash scripts/build-home-core-android.sh "$core"
           done
       - name: Build PICO-8 arm64 libretro core
@@ -126,7 +126,7 @@ jobs:
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify "$APK"
-          for core in slot_android mgba_libretro gpsp_libretro gambatte_libretro fceumm_libretro nestopia_libretro snes9x_libretro bsnes_libretro genesis_plus_gx_libretro picodrive_libretro gearsystem_libretro mednafen_ngp_libretro race_libretro mednafen_wswan_libretro handy_libretro mednafen_lynx_libretro pokemini_libretro fake08_libretro pico8_libretro fbneo_libretro geolith_libretro mednafen_pce_fast_libretro mednafen_pce_libretro swanstation_libretro; do
+          for core in slot_android mgba_libretro gpsp_libretro gambatte_libretro fceumm_libretro nestopia_libretro snes9x_libretro bsnes_libretro genesis_plus_gx_libretro picodrive_libretro gearsystem_libretro mednafen_ngp_libretro race_libretro mednafen_wswan_libretro handy_libretro mednafen_lynx_libretro pokemini_libretro fake08_libretro pico8_libretro fbneo_libretro geolith_libretro mednafen_pce_fast_libretro mednafen_pce_libretro swanstation_libretro pcsx_rearmed_libretro; do
             unzip -Z -1 "$APK" | grep -Fx "lib/arm64-v8a/lib${core}.so"
           done
           if unzip -Z -1 "$APK" | grep -Eq '^lib/(x86_64|x86|armeabi-v7a)/'; then
