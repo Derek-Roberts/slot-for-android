@@ -2139,7 +2139,11 @@ mod tests {
         assert_eq!(slot_button_name(bit::Z), "Z");
         let controls = Controls::default();
         let layout = controls.resolve("psx", None, 0, XyRole::TurboAB);
-        // PlayStation face buttons & triggers map to RetroArch/libretro bits.
+        // PlayStation D-pad, face buttons, triggers, Select & Start map 1:1 to libretro bits.
+        assert_eq!(layout.apply(bit::UP, 0), bit::UP, "Up");
+        assert_eq!(layout.apply(bit::DOWN, 0), bit::DOWN, "Down");
+        assert_eq!(layout.apply(bit::LEFT, 0), bit::LEFT, "Left");
+        assert_eq!(layout.apply(bit::RIGHT, 0), bit::RIGHT, "Right");
         assert_eq!(layout.apply(bit::B, 0), bit::B, "Cross");
         assert_eq!(layout.apply(bit::A, 0), bit::A, "Circle");
         assert_eq!(layout.apply(bit::Y, 0), bit::Y, "Square");
@@ -2148,6 +2152,8 @@ mod tests {
         assert_eq!(layout.apply(bit::R, 0), bit::R, "R1");
         assert_eq!(layout.apply(bit::SLOT_L2, 0), bit::L2, "L2");
         assert_eq!(layout.apply(bit::SLOT_R2, 0), bit::R2, "R2");
+        assert_eq!(layout.apply(bit::SELECT, 0), bit::SELECT, "SELECT");
+        assert_eq!(layout.apply(bit::START, 0), bit::START, "START");
         // Six-button C/Z bits never trigger PS1 L2/R2.
         assert_eq!(layout.apply(bit::C | bit::Z, 0), 0);
     }

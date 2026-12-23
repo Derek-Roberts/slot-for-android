@@ -3639,12 +3639,44 @@ mod tests {
     }
 
     #[test]
-    fn ps1_l2_r2_r3_buttons_and_analog_axes_report_expected_state() {
-        assert_eq!(DEVICE_PSX_DUALSHOCK, 517);
+    fn ps1_dualshock_device_id_and_all_joypad_buttons_match_swanstation() {
+        // SwanStation registers: 1 = Digital Controller, 261 = Analog Controller (DualShock),
+        // 517 = Analog Joystick (SCPH-1110 flightstick).
+        assert_eq!(DEVICE_PSX_DUALSHOCK, 261);
+        assert_ne!(DEVICE_PSX_DUALSHOCK, 517);
+
         let mut host = host_with(HashMap::new(), false);
+        let buttons = [
+            (0u32, ButtonMask::B),      // Cross
+            (1, ButtonMask::Y),         // Square
+            (2, ButtonMask::SELECT),    // Select
+            (3, ButtonMask::START),     // Start
+            (4, ButtonMask::UP),        // D-Pad Up
+            (5, ButtonMask::DOWN),      // D-Pad Down
+            (6, ButtonMask::LEFT),      // D-Pad Left
+            (7, ButtonMask::RIGHT),     // D-Pad Right
+            (8, ButtonMask::A),         // Circle
+            (9, ButtonMask::X),         // Triangle
+            (10, ButtonMask::L),        // L1
+            (11, ButtonMask::R),        // R1
+            (12, ButtonMask::L2),       // L2
+            (13, ButtonMask::R2),       // R2
+            (14, ButtonMask::L3),       // L3
+            (15, ButtonMask::R3),       // R3
+        ];
+        for (id, bit) in buttons {
+            host.inputs = [bit, 0];
+            let _active = Active::bind(&mut host);
+            assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD, 0, id) }, 1, "id {id}");
+            assert_eq!(
+                unsafe { input_state(0, DEVICE_JOYPAD, 0, JOYPAD_MASK) } as u16,
+                bit,
+                "mask for id {id}"
+            );
+        }
+
         host.inputs = [ButtonMask::L2 | ButtonMask::R2 | ButtonMask::R3, 0];
         let _active = Active::bind(&mut host);
-
         assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD, 0, 12) }, 1);
         assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD, 0, 13) }, 1);
         assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD, 0, 14) }, 0);
