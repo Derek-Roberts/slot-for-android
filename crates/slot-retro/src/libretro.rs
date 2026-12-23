@@ -1042,6 +1042,7 @@ pub struct LibretroCore {
     api: Api,
     is_gpsp: bool,
     is_swanstation: bool,
+    is_pcsx_rearmed: bool,
     gpsp_audio: Option<AudioSidecar>,
     gpsp_backend: Option<GpspBackendFn>,
     gpsp_last_backend: i32,
@@ -1196,6 +1197,7 @@ impl LibretroCore {
         let is_mgba = name == Some("libmgba_libretro.so");
         let is_pokedaisy = name == Some("libpokedaisy_libretro.so");
         let is_swanstation = name.is_some_and(|n| n.contains("swanstation"));
+        let is_pcsx_rearmed = name.is_some_and(|n| n.contains("pcsx_rearmed"));
         // mGBA sizes its audio ring after a ROM is loaded. Resolve its
         // private exports now, but allocate only after core.load_game().
         let mgba_audio_exports = if is_mgba {
@@ -1296,6 +1298,7 @@ impl LibretroCore {
             api,
             is_gpsp,
             is_swanstation,
+            is_pcsx_rearmed,
             gpsp_audio,
             gpsp_backend,
             gpsp_last_backend: -1,
@@ -1747,7 +1750,13 @@ impl RetroCore for LibretroCore {
             self.host.video = vec![0; (w * h * 4) as usize];
         }
         let native = self.host.native;
-        let port0 = if self.is_swanstation { DEVICE_PSX_DUALSHOCK } else { DEVICE_JOYPAD };
+        let port0 = if self.is_swanstation {
+            DEVICE_PSX_DUALSHOCK
+        } else if self.is_pcsx_rearmed {
+            DEVICE_PCSX_REARMED_DUALSHOCK
+        } else {
+            DEVICE_JOYPAD
+        };
         unsafe {
             let _a = Active::bind(&mut self.host);
             (self.api.set_controller_port_device)(0, port0);
@@ -3642,8 +3651,12 @@ mod tests {
     fn ps1_dualshock_device_id_and_all_joypad_buttons_match_swanstation() {
         // SwanStation registers: 1 = Digital Controller, 261 = Analog Controller (DualShock),
         // 517 = Analog Joystick (SCPH-1110 flightstick).
+        // PCSX ReARMed registers the inverse for subclasses 0/1:
+        // 261 = Analog Joystick (PSE_PAD_TYPE_ANALOGJOY), 517 = DualShock (PSE_PAD_TYPE_ANALOGPAD).
         assert_eq!(DEVICE_PSX_DUALSHOCK, 261);
         assert_ne!(DEVICE_PSX_DUALSHOCK, 517);
+        assert_eq!(DEVICE_PCSX_REARMED_DUALSHOCK, 517);
+        assert_ne!(DEVICE_PCSX_REARMED_DUALSHOCK, DEVICE_PSX_DUALSHOCK);
 
         let mut host = host_with(HashMap::new(), false);
         let buttons = [
@@ -4182,6 +4195,50 @@ mod tests {
         );
         assert_eq!(coverage[0], 0);
         assert_eq!(coverage[0x1FFFFF], 0);
+    }
+
+    #[test]
+    fn pcsx_rearmed_memory_map_and_rgb565_format_match_console_12() {
+        let mut host = host_with(HashMap::new(), true);
+        let mut psx_ram = vec![0x44u8; 0x200000];
+        psx_ram[0] = 0x12;
+        psx_ram[0x1FFFFF] = 0x34;
+        // PCSX ReARMed's exact descriptor in frontend/libretro.c:set_retro_memmap().
+        let mut desc = test_ra_descriptor(&mut psx_ram, 0, 0, 0x200000);
+        desc.select = 0x5fe00000;
+        let mem_map = MemoryMap {
+            descriptors: &desc,
+            num_descriptors: 1,
+        };
+        let mut fmt = PIXEL_FORMAT_RGB565;
+        {
+            let _active = Active::bind(&mut host);
+            assert!(unsafe {
+                environment(SET_MEMORY_MAPS, (&mem_map as *const MemoryMap).cast_mut().cast())
+            });
+            assert!(unsafe {
+                environment(SET_PIXEL_FORMAT, (&mut fmt as *mut c_uint).cast())
+            });
+        }
+        assert!(matches!(host.format, PixelFormat::Rgb565));
+        let map = home_map(12).expect("PS1 console 12 must be mapped");
+        let mut ram = vec![0u8; 0x200000];
+        let mut coverage = vec![0u8; 0x200000];
+        let filled = copy_home_map(
+            &map,
+            &host.memory,
+            ptr::null(),
+            0,
+            ptr::null(),
+            0,
+            &mut ram,
+            &mut coverage,
+        );
+        assert_eq!(filled, 0x200000);
+        assert_eq!(ram[0], 0x12);
+        assert_eq!(ram[0x1FFFFF], 0x34);
+        assert_eq!(coverage[0], 1);
+        assert_eq!(coverage[0x1FFFFF], 1);
     }
 
 }

@@ -648,16 +648,18 @@ fn empty_pokemon_flash_never_blocks_save_and_eject() {
 }
 
 #[test]
-fn playstation_swanstation_never_records_rewind_states() {
+fn playstation_cores_never_record_rewind_states() {
     let root = tempfile::tempdir().unwrap();
-    let (mut psx, psx_calls) = session(root.path(), Failure::None);
-    psx.core_kind = Core::SwanStation;
-    for _ in 0..(REWIND_CAPTURE_FRAMES * 2) {
-        assert!(psx.advance(0, false, true));
+    for core in [Core::SwanStation, Core::PcsxRearmed] {
+        let (mut psx, psx_calls) = session(root.path(), Failure::None);
+        psx.core_kind = core;
+        for _ in 0..(REWIND_CAPTURE_FRAMES * 2) {
+            assert!(psx.advance(0, false, true));
+        }
+        assert_eq!(psx_calls.lock().unwrap().serialized, 0,
+            "{core:?} must never serialize states for rewind");
+        assert_eq!(psx.rewind_frames, 0);
     }
-    assert_eq!(psx_calls.lock().unwrap().serialized, 0,
-        "SwanStation must never serialize states for rewind");
-    assert_eq!(psx.rewind_frames, 0);
 
     // Control: a lightweight core still captures rewind states on schedule.
     let (mut gba, gba_calls) = session(root.path(), Failure::None);
@@ -665,4 +667,20 @@ fn playstation_swanstation_never_records_rewind_states() {
         assert!(gba.advance(0, false, true));
     }
     assert_eq!(gba_calls.lock().unwrap().serialized, 2);
+}
+
+#[test]
+fn playstation_cores_translate_l2_and_r2_without_layouts() {
+    let root = tempfile::tempdir().unwrap();
+    let input = ButtonMask(crate::controls::bit::SLOT_L2 | crate::controls::bit::SLOT_R2 | ButtonMask::B);
+    for core in [Core::SwanStation, Core::PcsxRearmed] {
+        let (mut psx, _) = session(root.path(), Failure::None);
+        psx.core_kind = core;
+        psx.full_pad = true;
+        let mapped = psx.pad_mapped(0, input, false, 0);
+        assert_eq!(mapped.0, ButtonMask::L2 | ButtonMask::R2 | ButtonMask::B, "{core:?}");
+    }
+    // Non-PSX cores must never leak SLOT_L2 / SLOT_R2 as libretro L2 / R2.
+    let (gba, _) = session(root.path(), Failure::None);
+    assert_eq!(gba.pad_mapped(0, input, false, 0).0, ButtonMask::B);
 }

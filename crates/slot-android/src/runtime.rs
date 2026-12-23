@@ -221,7 +221,7 @@ use crate::settings::{CORE_SMS_KEY, CORE_GG_KEY, CORE_NGP_KEY, CORE_LYNX_KEY, CO
     BEZEL_SMS_KEY, BEZEL_GG_KEY, BEZEL_NGP_KEY, BEZEL_WS_KEY,
     BEZEL_LYNX_KEY, BEZEL_POKEMINI_KEY, POKEMINI_FILTER_KEY, SHADER_PICO8_KEY,
     CORE_PCE_KEY, SHADER_NEOGEO_KEY, SHADER_PCE_KEY, BEZEL_NEOGEO_KEY, BEZEL_PCE_KEY,
-    BEZEL_PICO8_KEY, SHADER_PSX_KEY, BEZEL_PSX_KEY};
+    BEZEL_PICO8_KEY, CORE_PSX_KEY, SHADER_PSX_KEY, BEZEL_PSX_KEY};
 /// "INTEGER", "ORIGINAL RATIO", "STRETCH" in the setting value faces.
 const SCREEN_SIZE_VALUE: usize = 67;
 
@@ -979,7 +979,7 @@ fn test_carts() -> Vec<slot_store::Cart> {
 /// SETTING_VALUE_NAMES' "OFF".
 const OFF_VALUE: usize = 5;
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 248] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 249] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -1071,8 +1071,8 @@ const SETTING_VALUE_NAMES: [&str; 248] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // In Recent Apps' two (Siham 2026-12-11), then
                                // Slot Cap Press's NONE (3.5.0-rc1).
                                "KEEP OPEN", "CLOSE GAME", "OTHER APP", "SHOW", "HIDE", "NONE",
-                               // PSX_CORE_VALUES: PlayStation 1 core name.
-                               "SwanStation",
+                               // PSX_CORE_VALUES: PlayStation 1 core names.
+                               "SwanStation", "PCSX ReARMed",
                                // CART_SHADOW_VALUES: Interface > Cart Shadow's levels after OFF.
                                "SOFT", "MEDIUM", "STRONG",
                                // RG Rotate (ROTATE_VALUES on): keep these 21 last.
@@ -1501,7 +1501,8 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
             {35}else{36},
         29..=31 | 41..=43 | crate::settings::CORE_SMS_KEY | crate::settings::CORE_GG_KEY
         | crate::settings::CORE_NGP_KEY | crate::settings::CORE_LYNX_KEY
-        | crate::settings::CORE_PICO8_KEY | crate::settings::CORE_PCE_KEY =>
+        | crate::settings::CORE_PICO8_KEY | crate::settings::CORE_PCE_KEY
+        | crate::settings::CORE_PSX_KEY =>
             core_value(Engine::core_key_platform(key)
             .map_or(Core::Mgba, |platform| cores[platform as usize])),
         // Frame Blending, LCD Effect and Dither Blending: the game's own in
@@ -1674,6 +1675,7 @@ fn core_value(core: Core) -> usize {
         Core::FbNeo => NEOGEO_PCE_CORE_VALUES, Core::Geolith => NEOGEO_PCE_CORE_VALUES + 1,
         Core::BeetlePceFast => NEOGEO_PCE_CORE_VALUES + 2, Core::BeetlePce => NEOGEO_PCE_CORE_VALUES + 3,
         Core::SwanStation => PSX_CORE_VALUES,
+        Core::PcsxRearmed => PSX_CORE_VALUES + 1,
         other => 70 + other.index() - Core::Fceumm.index(),
     }
 }
@@ -4224,15 +4226,16 @@ fn core_cheats_offered(platform: Platform, core: Core) -> bool {
     }
 }
 /// A system one of whose cores makes the handheld rumble (mGBA, gpSP,
-/// Gambatte, PokeDaisy, PokeMini, SwanStation ask for rumble; the others never do).
+/// Gambatte, PokeDaisy, PokeMini, SwanStation, PCSX ReARMed ask for rumble; the others never do).
 fn rumble_offered(platform: Platform) -> bool {
     matches!(platform, Platform::Gb | Platform::Gbc | Platform::Gba | Platform::Pokemini | Platform::Psx)
 }
 /// A core that never runs ahead: bsnes (its first frame after a load),
-/// PokeDaisy (its map past the edges), PICO-8's two and SwanStation (their
-/// states' size).
+/// PokeDaisy (its map past the edges), PICO-8's two and PlayStation's two
+/// (their states' size).
 fn core_runs_ahead(core: Core) -> bool {
-    !matches!(core, Core::Bsnes | Core::PokeDaisy | Core::Pico8 | Core::Fake08 | Core::SwanStation)
+    !matches!(core, Core::Bsnes | Core::PokeDaisy | Core::Pico8 | Core::Fake08
+        | Core::SwanStation | Core::PcsxRearmed)
 }
 /// The paused game's Emulation page: rows and the Settings key of each,
 /// one for one (3.2.0-beta9 drew Run-Ahead's value under two rows).

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Reproducible arm64 builds of the NES, SNES, Mega Drive, Master System,
-# Game Gear, Neo Geo Pocket, WonderSwan, Lynx, Pokemon mini, PICO-8, Neo Geo
-# and PC Engine libretro cores,
+# Game Gear, Neo Geo Pocket, WonderSwan, Lynx, Pokemon mini, PICO-8, Neo Geo,
+# PC Engine and PlayStation (PCSX ReARMed) libretro cores,
 # each from a pinned upstream commit with the core's own Android recipe
 # (jni/Android.mk). No BIOS or ROMs. Usage: build-home-core-android.sh CORE
 #   fceumm nestopia snes9x bsnes genesis_plus_gx picodrive gearsystem
 #   mednafen_ngp race mednafen_wswan handy mednafen_lynx pokemini fake08
-#   fbneo geolith mednafen_pce_fast mednafen_pce
+#   fbneo geolith mednafen_pce_fast mednafen_pce pcsx_rearmed
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NDK="${ANDROID_NDK_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_NDK_HOME or ANDROID_SDK_ROOT}/ndk/27.2.12479018}"
@@ -62,6 +62,10 @@ case "$CORE" in
   mednafen_pce_fast) REPO=beetle-pce-fast-libretro; PIN=4cf066e22533186d0cfad85a0fec2aced93e4e29; JNI=jni; LICENCE=COPYING
                    EXTRA_CFLAGS='-DUSE_CHEATS' ;;
   mednafen_pce)    REPO=beetle-pce-libretro;   PIN=974fe085a9842be2069afc95beaf469a90e9ae44; JNI=jni;          LICENCE=COPYING ;;
+  # PlayStation 1 alternate core: PCSX ReARMed (2026-12-14). jni/Android.mk
+  # builds arm64-v8a with Ari64 dynarec, NEON software GPU, async CD/GPU/SPU,
+  # CHD support, version script and 16 KiB page alignment; no submodules needed.
+  pcsx_rearmed)    REPO=pcsx_rearmed;          PIN=e18c57469424764a191275868fa292da5899cb42; JNI=jni;          LICENCE=COPYING ;;
   *) echo "Unknown home console core: $CORE" >&2; exit 1 ;;
 esac
 OUT="$ROOT/.build/$CORE"
@@ -116,7 +120,8 @@ if [ -n "$PREBUILD" ]; then
   (cd "$SRC/$JNI" && eval "$PREBUILD")
 fi
 # Only the KONKR ABI, static libc++, 16 KiB pages.
-"$NDK/ndk-build" -C "$SRC/$JNI" -j"$(nproc)" \
+JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+"$NDK/ndk-build" -C "$SRC/$JNI" -j"$JOBS" \
   APP_ABI=arm64-v8a APP_PLATFORM=android-31 APP_STL=c++_static \
   APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true \
   NDK_PROJECT_PATH="$SRC/$JNI/.." \

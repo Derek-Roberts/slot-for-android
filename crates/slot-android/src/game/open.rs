@@ -37,6 +37,39 @@ pub(crate) const SWANSTATION_OPTIONS: [(&str, &str); 16] = [
     ("swanstation_CPU_FastmemMode", "LUT"),
 ];
 
+/// Core options applied to PCSX ReARMed before `retro_init` (BIOS discovery
+/// runs in `retro_init`) and `retro_load_game`: real BIOS with authentic Sony
+/// boot intro (`enabled_no_pcsx`, without the PCSX ad string), ARM64 Ari64
+/// dynamic recompiler, threaded NEON software GPU at native 1x resolution
+/// with dithering and fast RGB565 output, authentic 1x CD-ROM speed with
+/// 12-sector async readahead, Libretro Memory Card 1 (.srm) only, DualShock
+/// vibration, and Gaussian SPU interpolation with reverb.
+pub(crate) const PCSX_REARMED_OPTIONS: [(&str, &str); 23] = [
+    ("pcsx_rearmed_region", "auto"),
+    ("pcsx_rearmed_bios", "auto"),
+    ("pcsx_rearmed_show_bios_bootlogo", "enabled_no_pcsx"),
+    ("pcsx_rearmed_drc", "enabled"),
+    ("pcsx_rearmed_drc_thread", "auto"),
+    ("pcsx_rearmed_gpu_thread_rendering", "auto"),
+    ("pcsx_rearmed_neon_enhancement_enable", "disabled"),
+    ("pcsx_rearmed_neon_interlace_enable_v2", "auto"),
+    ("pcsx_rearmed_dithering", "enabled"),
+    ("pcsx_rearmed_rgb32_output", "disabled"),
+    ("pcsx_rearmed_frameskip_type", "disabled"),
+    ("pcsx_rearmed_cd_readahead", "12"),
+    ("pcsx_rearmed_cd_turbo", "disabled"),
+    ("pcsx_rearmed_memcard1", "libretro"),
+    ("pcsx_rearmed_memcard2", "none"),
+    ("pcsx_rearmed_vibration", "enabled"),
+    ("pcsx_rearmed_analog_axis_modifier", "square"),
+    ("pcsx_rearmed_analog_combo", "disabled"),
+    ("pcsx_rearmed_spu_reverb", "enabled"),
+    ("pcsx_rearmed_spu_interpolation", "gaussian"),
+    ("pcsx_rearmed_nocdaudio", "enabled"),
+    ("pcsx_rearmed_noxadecoding", "enabled"),
+    ("pcsx_rearmed_display_info", "disabled"),
+];
+
 /// Cache identifier extracted from a staged ROM path: single-file carts use
 /// `rom-cache/<hex>.<ext>`, while multi-file PSX sets stage into
 /// `rom-cache/<hex>/<name>.m3u` or `.cue`. Check the parent directory first
@@ -312,6 +345,9 @@ impl GameSession {
             Core::SwanStation => SWANSTATION_OPTIONS.iter()
                 .map(|&(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            Core::PcsxRearmed => PCSX_REARMED_OPTIONS.iter()
+                .map(|&(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
             _ => Vec::new(),
         };
         // FinalBurn Neo keeps a game's NVRAM (<set>.fs) and memory card
@@ -570,6 +606,11 @@ impl GameSession {
                     core.set_option(key, value);
                 }
             }
+            Core::PcsxRearmed => {
+                for &(key, value) in &PCSX_REARMED_OPTIONS {
+                    core.set_option(key, value);
+                }
+            }
         }
         // The 3.0 systems' own options from Settings > Systems (sprite
         // limit, language, palettes, the Pokemon mini's LCD).
@@ -581,8 +622,10 @@ impl GameSession {
         // Speculative frames never reach it (including GB/GBC Run-Ahead).
         let console = platform.system().retroachievements;
         // Second-instance Run-Ahead boots its copy from these, solo only.
-        // Skip on SwanStation: large ~4-8 MB PS1 states are too heavy for Run-Ahead.
-        let runahead_secondary_spec = (linked_boot.is_none() && which != Core::SwanStation)
+        // Skip on PS1 cores: multi-megabyte states (SwanStation ~11.5 MB,
+        // PCSX ReARMed ~4.25 MB) are too heavy for Run-Ahead.
+        let runahead_secondary_spec = (linked_boot.is_none()
+            && !matches!(which, Core::SwanStation | Core::PcsxRearmed))
             .then(|| crate::runahead_secondary::Spec {
             core_file: core_file.to_path_buf(),
             system_dir: bios.clone(),
@@ -1003,8 +1046,10 @@ impl GameSession {
             // after it, so a predicted picture would be stale: no Run-Ahead.
             // The player's own PICO-8: a 33 MB state, none while Splore downloads.
             // fake-08's state holds its Lua heap: too heavy to run ahead for PICO-8's games.
-            // SwanStation: multi-megabyte PS1 states make per-frame Run-Ahead unsuitable on handhelds.
-            runahead_unavailable: matches!(which, Core::Bsnes | Core::Pico8 | Core::Fake08 | Core::SwanStation),
+            // SwanStation (~11.5 MB) and PCSX ReARMed (~4.25 MB): multi-megabyte PS1
+            // states make per-frame Run-Ahead unsuitable on handhelds.
+            runahead_unavailable: matches!(which, Core::Bsnes | Core::Pico8 | Core::Fake08
+                | Core::SwanStation | Core::PcsxRearmed),
             runahead_rollback_failed: false,
             runahead_discard_confirm: false,
             runahead_probe: RunaheadProbe::default(),
@@ -1126,5 +1171,34 @@ mod psx_open_tests {
         assert_eq!(opt("swanstation_Controller1_VibrationBias"), Some("8"));
         assert_eq!(opt("swanstation_CPU_ExecutionMode"), Some("Recompiler"));
         assert_eq!(opt("swanstation_CPU_FastmemMode"), Some("LUT"));
+    }
+
+    #[test]
+    fn pcsx_rearmed_options_use_arm64_dynarec_software_gpu_libretro_memcard_and_rumble() {
+        let opt = |key: &str| PCSX_REARMED_OPTIONS.iter().find(|&&(k, _)| k == key).map(|&(_, v)| v);
+        assert_eq!(PCSX_REARMED_OPTIONS.len(), 23);
+        assert_eq!(opt("pcsx_rearmed_region"), Some("auto"));
+        assert_eq!(opt("pcsx_rearmed_bios"), Some("auto"));
+        assert_eq!(opt("pcsx_rearmed_show_bios_bootlogo"), Some("enabled_no_pcsx"));
+        assert_eq!(opt("pcsx_rearmed_drc"), Some("enabled"));
+        assert_eq!(opt("pcsx_rearmed_drc_thread"), Some("auto"));
+        assert_eq!(opt("pcsx_rearmed_gpu_thread_rendering"), Some("auto"));
+        assert_eq!(opt("pcsx_rearmed_neon_enhancement_enable"), Some("disabled"));
+        assert_eq!(opt("pcsx_rearmed_neon_interlace_enable_v2"), Some("auto"));
+        assert_eq!(opt("pcsx_rearmed_dithering"), Some("enabled"));
+        assert_eq!(opt("pcsx_rearmed_rgb32_output"), Some("disabled"));
+        assert_eq!(opt("pcsx_rearmed_frameskip_type"), Some("disabled"));
+        assert_eq!(opt("pcsx_rearmed_cd_readahead"), Some("12"));
+        assert_eq!(opt("pcsx_rearmed_cd_turbo"), Some("disabled"));
+        assert_eq!(opt("pcsx_rearmed_memcard1"), Some("libretro"));
+        assert_eq!(opt("pcsx_rearmed_memcard2"), Some("none"));
+        assert_eq!(opt("pcsx_rearmed_vibration"), Some("enabled"));
+        assert_eq!(opt("pcsx_rearmed_analog_axis_modifier"), Some("square"));
+        assert_eq!(opt("pcsx_rearmed_analog_combo"), Some("disabled"));
+        assert_eq!(opt("pcsx_rearmed_spu_reverb"), Some("enabled"));
+        assert_eq!(opt("pcsx_rearmed_spu_interpolation"), Some("gaussian"));
+        assert_eq!(opt("pcsx_rearmed_nocdaudio"), Some("enabled"));
+        assert_eq!(opt("pcsx_rearmed_noxadecoding"), Some("enabled"));
+        assert_eq!(opt("pcsx_rearmed_display_info"), Some("disabled"));
     }
 }

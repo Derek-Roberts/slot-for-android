@@ -256,11 +256,12 @@ class SystemsTest {
         assertFalse(Systems.homeHeader("gg", header, "Columns (USA, Europe, Brazil) (En).gg").battery)
     }
 
-    @Test fun playStationDiscsUseSwanStationAndMinimalHeaders() {
+    @Test fun playStationDiscsUseSwanStationAndPcsxRearmedWithMinimalHeaders() {
         for (ext in listOf("chd", "pbp", "cue", "iso", "m3u")) {
             assertEquals("PSX", Systems.platformFor(ext))
             assertEquals("SwanStation", Systems.coreFolder("", ext))
             assertEquals("SwanStation", Systems.coreFolder("swanstation", ext))
+            assertEquals("PCSX ReARMed", Systems.coreFolder("pcsx_rearmed", ext))
             assertEquals(16, Systems.headerBytes(ext))
             assertEquals(4, Systems.minRomBytes(ext))
             assertTrue(Systems.acceptsHeader(ext, ByteArray(16)))
@@ -268,6 +269,9 @@ class SystemsTest {
         assertEquals("srm", Systems.saveExtension("SwanStation"))
         assertEquals("swanstation", Systems.keyForFolder("SwanStation"))
         assertEquals("SwanStation", Systems.folderForKey("swanstation"))
+        assertEquals("srm", Systems.saveExtension("PCSX ReARMed"))
+        assertEquals("pcsx_rearmed", Systems.keyForFolder("PCSX ReARMed"))
+        assertEquals("PCSX ReARMed", Systems.folderForKey("pcsx_rearmed"))
         assertEquals("U", Systems.homeHeader("chd", ByteArray(16), "Crash Bandicoot (USA).chd").region)
         assertEquals("E", Systems.homeHeader("m3u", ByteArray(16), "Final Fantasy VII (Europe).m3u").region)
         assertEquals("J", Systems.homeHeader("cue", ByteArray(16), "Pepsiman (Japan).cue").region)

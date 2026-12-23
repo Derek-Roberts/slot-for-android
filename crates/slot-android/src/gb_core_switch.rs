@@ -645,4 +645,23 @@ mod tests {
         mark_battery_holder(&save, Core::PokeDaisy).unwrap();
         assert!(!battery_changed_hands(&save, Core::PokeDaisy));
     }
+
+    #[test]
+    fn playstation_memory_card_carries_between_swanstation_and_pcsx_rearmed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut card1 = vec![0x00u8; 0x20000];
+        card1[0] = b'M';
+        card1[1] = b'C';
+        card1[0x100] = 0xAA;
+        put(d.path(), Core::SwanStation, &card1, 60);
+        assert!(carry_battery(d.path(), "Pokemon Crystal", Core::PcsxRearmed, Platform::Psx).unwrap());
+        assert_eq!(get(d.path(), Core::PcsxRearmed), card1);
+
+        let mut card2 = card1.clone();
+        card2[0x100] = 0xBB;
+        put(d.path(), Core::PcsxRearmed, &card2, 10);
+        assert!(carry_battery(d.path(), "Pokemon Crystal", Core::SwanStation, Platform::Psx).unwrap());
+        assert_eq!(get(d.path(), Core::SwanStation), card2);
+        assert!(d.path().join("SwanStation/Pokemon Crystal.srm.before-pcsx_rearmed").is_file());
+    }
 }

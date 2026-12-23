@@ -89,15 +89,20 @@ fn a_paused_game_offers_only_what_its_core_does() {
     assert!(!core_cheats_offered(Platform::NeoGeo, Core::Geolith));
     // PlayStation 1: no Run-Ahead, no Rewind, Rumble offered, no Multiplayer, Cheats offered,
     // Disc Swap shown only for multi-disc playlists, and L2/R2 route to PS1 bits.
-    assert!(!pause_emulation_page(Some(Core::SwanStation), Platform::Psx, false, false).0.contains(&55));
+    for core in [Core::SwanStation, Core::PcsxRearmed] {
+        assert!(!pause_emulation_page(Some(core), Platform::Psx, false, false).0.contains(&55), "{core:?}");
+        assert!(pause_gameplay_page(Some(core), Platform::Psx).0.contains(&30), "{core:?}");
+        assert!(!pause_gameplay_page(Some(core), Platform::Psx).0.contains(&37), "{core:?}");
+        assert!(!core_has_multiplayer(core), "{core:?}");
+        assert!(core_cheats_offered(Platform::Psx, core), "{core:?}");
+    }
     assert!(!pause_emulation_page(None, Platform::Psx, false, false).0.contains(&55));
-    assert!(pause_gameplay_page(Some(Core::SwanStation), Platform::Psx).0.contains(&30));
-    assert!(!pause_gameplay_page(Some(Core::SwanStation), Platform::Psx).0.contains(&37));
     assert!(!pause_gameplay_page(None, Platform::Psx).0.contains(&37));
     assert!(!multiplayer_offered(Platform::Psx));
-    assert!(!core_has_multiplayer(Core::SwanStation));
     assert!(cheats_offered(Platform::Psx));
-    assert!(core_cheats_offered(Platform::Psx, Core::SwanStation));
+    assert_eq!(Engine::core_key_platform(crate::settings::CORE_PSX_KEY), Some(Platform::Psx));
+    assert_eq!(SETTING_VALUE_NAMES[core_value(Core::SwanStation)], "SwanStation");
+    assert_eq!(SETTING_VALUE_NAMES[core_value(Core::PcsxRearmed)], "PCSX ReARMed");
     let single_disc = pause_rows_with_disc(false, false, false, true, false);
     let multi_disc = pause_rows_with_disc(false, false, false, true, true);
     assert!(!single_disc.contains(&PauseRow::DiscSwap));

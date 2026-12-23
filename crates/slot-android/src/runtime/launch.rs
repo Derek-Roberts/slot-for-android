@@ -159,6 +159,7 @@ mod launch_error_tests {
     fn missing_bios_errors_are_shown_verbatim_to_the_player() {
         let psx = "PlayStation needs a BIOS file (scph5501.bin, scph5500.bin, scph5502.bin, scph1001.bin, or psxonpsp660.bin) in the BIOS folder";
         assert_eq!(launch_error_message(Core::SwanStation, psx), psx);
+        assert_eq!(launch_error_message(Core::PcsxRearmed, psx), psx);
 
         let neogeo = "Neo Geo needs neogeo.zip (BIOS folder or next to the games)";
         assert_eq!(launch_error_message(Core::FbNeo, neogeo), neogeo);
@@ -170,6 +171,10 @@ mod launch_error_tests {
         assert_eq!(
             launch_error_message(Core::SwanStation, "dlopen failed: missing symbol"),
             "Couldn't start SwanStation."
+        );
+        assert_eq!(
+            launch_error_message(Core::PcsxRearmed, "dlopen failed: missing symbol"),
+            "Couldn't start PCSX ReARMed."
         );
         assert_eq!(
             launch_error_message(Core::Mgba, "ROM cache or mGBA core missing"),

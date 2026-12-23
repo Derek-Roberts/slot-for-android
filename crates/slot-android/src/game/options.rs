@@ -100,7 +100,7 @@ impl GameSession {
             None => {
                 let mut raw = buttons.0 & !(crate::controls::bit::C | crate::controls::bit::Z
                     | crate::controls::bit::SLOT_L2 | crate::controls::bit::SLOT_R2);
-                if self.core_kind == Core::SwanStation {
+                if matches!(self.core_kind, Core::SwanStation | Core::PcsxRearmed) {
                     if buttons.0 & crate::controls::bit::SLOT_L2 != 0 { raw |= ButtonMask::L2; }
                     if buttons.0 & crate::controls::bit::SLOT_R2 != 0 { raw |= ButtonMask::R2; }
                 }

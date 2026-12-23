@@ -45,20 +45,22 @@ pub enum Core {
     BeetlePce,
     /// SwanStation (libretro fork of DuckStation): PlayStation 1.
     SwanStation,
+    /// PCSX ReARMed (notaz / libretro): PlayStation 1 alternate core.
+    PcsxRearmed,
     /// An Android game's own app (3.5.0): not a libretro core, never
     /// loaded; it only names the Android shelf's board.
     Android,
 }
 
 impl Core {
-    pub const ALL: [Core; 25] = [
+    pub const ALL: [Core; 26] = [
         Core::Mgba, Core::Gpsp, Core::Gambatte,
         Core::Fceumm, Core::Nestopia, Core::Snes9x, Core::Bsnes,
         Core::GenesisPlusGx, Core::Picodrive,
         Core::Neopop, Core::Race, Core::Gearsystem, Core::Handy, Core::BeetleLynx,
         Core::BeetleCygne, Core::PokeMini, Core::PokeDaisy, Core::Fake08, Core::Pico8,
         Core::FbNeo, Core::Geolith, Core::BeetlePceFast, Core::BeetlePce,
-        Core::SwanStation, Core::Android,
+        Core::SwanStation, Core::PcsxRearmed, Core::Android,
     ];
 
     /// libretro's own core name: lib{as_str}_libretro.so, and the key
@@ -89,6 +91,7 @@ impl Core {
             Core::BeetlePceFast => "mednafen_pce_fast",
             Core::BeetlePce => "mednafen_pce",
             Core::SwanStation => "swanstation",
+            Core::PcsxRearmed => "pcsx_rearmed",
             Core::Android => "android",
         }
     }
@@ -138,6 +141,7 @@ impl Core {
             Core::BeetlePceFast => "Beetle PCE Fast",
             Core::BeetlePce => "Beetle PCE",
             Core::SwanStation => "SwanStation",
+            Core::PcsxRearmed => "PCSX ReARMed",
             Core::Android => "Android",
         }
     }
@@ -192,7 +196,7 @@ impl Core {
             | Core::FbNeo | Core::BeetlePceFast | Core::SwanStation | Core::Android => 0,
             Core::Gpsp | Core::Gambatte | Core::Nestopia | Core::Bsnes | Core::Picodrive
             | Core::Race | Core::Gearsystem | Core::BeetleLynx | Core::Pico8
-            | Core::Geolith | Core::BeetlePce => 1,
+            | Core::Geolith | Core::BeetlePce | Core::PcsxRearmed => 1,
             Core::PokeDaisy => 2,
         }
     }

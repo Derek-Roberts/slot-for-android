@@ -408,15 +408,15 @@ impl Engine {
             (Platform::Pico8,false,false)=>&[118,120,124],
             (Platform::Pico8,false,true)=>&[118,120,124,90],
             // The Neo Geo's core is the file's (FinalBurn Neo a .zip,
-            // Geolith a .neo); PlayStation 1 has SwanStation only in Phase 1.
-            (Platform::NeoGeo|Platform::Psx,true,false)=>&[124],
-            (Platform::NeoGeo|Platform::Psx,true,true)=>&[124,90],
-            (Platform::NeoGeo|Platform::Psx,false,false)=>&[120,124],
-            (Platform::NeoGeo|Platform::Psx,false,true)=>&[120,124,90],
-            (Platform::Pce,true,false)=>&[118,124],
-            (Platform::Pce,true,true)=>&[118,124,90],
-            (Platform::Pce,false,false)=>&[118,120,124],
-            (Platform::Pce,false,true)=>&[118,120,124,90],
+            // Geolith a .neo).
+            (Platform::NeoGeo,true,false)=>&[124],
+            (Platform::NeoGeo,true,true)=>&[124,90],
+            (Platform::NeoGeo,false,false)=>&[120,124],
+            (Platform::NeoGeo,false,true)=>&[120,124,90],
+            (Platform::Pce|Platform::Psx,true,false)=>&[118,124],
+            (Platform::Pce|Platform::Psx,true,true)=>&[118,124,90],
+            (Platform::Pce|Platform::Psx,false,false)=>&[118,120,124],
+            (Platform::Pce|Platform::Psx,false,true)=>&[118,120,124,90],
             // No emulator rows: Android runs the game.
             (Platform::Android,_,_)=>&[],
         }
@@ -478,10 +478,10 @@ impl Engine {
             (Platform::Pce,true,true)=>&[CORE_PCE_KEY,SHADER_PCE_KEY,BEZEL_PCE_KEY],
             (Platform::Pce,false,false)=>&[CORE_PCE_KEY,SCREEN_SIZE_KEY,SHADER_PCE_KEY],
             (Platform::Pce,false,true)=>&[CORE_PCE_KEY,SCREEN_SIZE_KEY,SHADER_PCE_KEY,BEZEL_PCE_KEY],
-            (Platform::Psx,true,false)=>&[SHADER_PSX_KEY],
-            (Platform::Psx,true,true)=>&[SHADER_PSX_KEY,BEZEL_PSX_KEY],
-            (Platform::Psx,false,false)=>&[SCREEN_SIZE_KEY,SHADER_PSX_KEY],
-            (Platform::Psx,false,true)=>&[SCREEN_SIZE_KEY,SHADER_PSX_KEY,BEZEL_PSX_KEY],
+            (Platform::Psx,true,false)=>&[CORE_PSX_KEY,SHADER_PSX_KEY],
+            (Platform::Psx,true,true)=>&[CORE_PSX_KEY,SHADER_PSX_KEY,BEZEL_PSX_KEY],
+            (Platform::Psx,false,false)=>&[CORE_PSX_KEY,SCREEN_SIZE_KEY,SHADER_PSX_KEY],
+            (Platform::Psx,false,true)=>&[CORE_PSX_KEY,SCREEN_SIZE_KEY,SHADER_PSX_KEY,BEZEL_PSX_KEY],
             // No emulator rows: Android runs the game.
             (Platform::Android,_,_)=>&[],
         }
@@ -497,6 +497,7 @@ impl Engine {
             crate::settings::CORE_LYNX_KEY=>Some(Platform::Lynx),
             crate::settings::CORE_PICO8_KEY=>Some(Platform::Pico8),
             crate::settings::CORE_PCE_KEY=>Some(Platform::Pce),
+            crate::settings::CORE_PSX_KEY=>Some(Platform::Psx),
             _=>None,
         }
     }

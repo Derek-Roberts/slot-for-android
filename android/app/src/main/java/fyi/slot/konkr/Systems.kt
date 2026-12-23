@@ -88,8 +88,8 @@ internal object Systems {
         SystemRow(NEOGEO, listOf("zip", "neo"), listOf("neogeo"), listOf("neogeoaes", "neogeomvs", "neo-geo", "neogeo"), 27, 142, listOf("fbneo", "geolith"), home = true),
         // PC Engine, TurboGrafx-16 and SuperGrafx on one shelf; a .sgx always on Beetle PCE.
         SystemRow(PCE, listOf("pce", "sgx"), listOf("pcengine", "tg16", "supergrafx"), listOf("turbografx16--1", "pc-engine", "pcengine", "tg16", "supergrafx"), 8, 31, listOf("mednafen_pce_fast", "mednafen_pce"), home = true),
-        // PlayStation 1: SwanStation (Software mode); disc images and multi-disc .m3u playlists.
-        SystemRow(PSX, listOf("chd", "pbp", "cue", "iso", "m3u"), listOf("psx", "ps1", "playstation"), listOf("psx", "ps1", "playstation", "sony-playstation"), 12, 57, listOf("swanstation", "swanstation"), home = true),
+        // PlayStation 1: SwanStation (primary) and PCSX ReARMed (alternate); disc images and multi-disc .m3u playlists.
+        SystemRow(PSX, listOf("chd", "pbp", "cue", "iso", "m3u"), listOf("psx", "ps1", "playstation"), listOf("psx", "ps1", "playstation", "sony-playstation"), 12, 57, listOf("swanstation", "pcsx_rearmed"), home = true),
     )
 
     /** Every shelf key, in the native side's order. */
@@ -160,6 +160,7 @@ internal object Systems {
         "mednafen_pce_fast" to "Beetle PCE Fast",
         "mednafen_pce" to "Beetle PCE",
         "swanstation" to "SwanStation",
+        "pcsx_rearmed" to "PCSX ReARMed",
     )
 
     val CORE_FOLDERS: Set<String> = FOLDERS.values.toSet()

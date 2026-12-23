@@ -116,6 +116,13 @@ pub const DEVICE_ANALOG: c_uint = 5;
 /// SwanStation's SCPH-1110 Analog Joystick, which breaks digital-only games
 /// and swaps shoulder/face buttons.
 pub const DEVICE_PSX_DUALSHOCK: c_uint = (1 << 8) | DEVICE_ANALOG;
+/// RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1) = (2 << 8) | 5 = 517:
+/// PCSX ReARMed's `RETRO_DEVICE_PSE_DUALSHOCK` (`PSE_PAD_TYPE_ANALOGPAD`).
+/// Unlike SwanStation, subclass 0 (261) in PCSX ReARMed is SCPH-1110 Analog
+/// Joystick (`PSE_PAD_TYPE_ANALOGJOY`) while subclass 1 (517) is DualShock
+/// (which starts in digital mode 0x41 for digital-only games and enables
+/// analog + dual-motor rumble when a DualShock game sends config cmd 0x43).
+pub const DEVICE_PCSX_REARMED_DUALSHOCK: c_uint = (2 << 8) | DEVICE_ANALOG;
 /// A touchscreen: X and Y from -0x7fff to 0x7fff over the picture, PRESSED.
 pub const DEVICE_POINTER: c_uint = 6;
 pub const POINTER_X: c_uint = 0;

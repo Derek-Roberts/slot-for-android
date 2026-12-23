@@ -327,10 +327,10 @@ fn the_neo_geo_file_and_the_supergrafx_impose_their_core() {
 }
 
 #[test]
-fn playstation_runs_on_swanstation() {
+fn playstation_runs_on_swanstation_and_pcsx_rearmed() {
     use slot_store::{Core, Platform};
     assert_eq!(Core::default_for(Platform::Psx), Core::SwanStation);
-    assert_eq!(Core::alternate_for(Platform::Psx), Core::SwanStation);
+    assert_eq!(Core::alternate_for(Platform::Psx), Core::PcsxRearmed);
     assert!(Core::SwanStation.runs(Platform::Psx));
     assert!(!Core::SwanStation.runs(Platform::Gba));
     assert_eq!(Core::SwanStation.as_str(), "swanstation");
@@ -338,4 +338,12 @@ fn playstation_runs_on_swanstation() {
     assert_eq!(Core::SwanStation.socket(), 0);
     assert!(!Core::SwanStation.netplay());
     assert_eq!(Core::parse("swanstation"), Some(Core::SwanStation));
+
+    assert!(Core::PcsxRearmed.runs(Platform::Psx));
+    assert!(!Core::PcsxRearmed.runs(Platform::Gba));
+    assert_eq!(Core::PcsxRearmed.as_str(), "pcsx_rearmed");
+    assert_eq!(Core::PcsxRearmed.text(), "PCSX ReARMed");
+    assert_eq!(Core::PcsxRearmed.socket(), 1);
+    assert!(!Core::PcsxRearmed.netplay());
+    assert_eq!(Core::parse("pcsx_rearmed"), Some(Core::PcsxRearmed));
 }
