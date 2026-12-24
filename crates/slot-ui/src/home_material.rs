@@ -135,8 +135,8 @@ pub(crate) fn plastic_at(m: HomeMould, x: f32, y: f32) -> bool {
         // The HuCard's black panel and its contacts are no plastic.
         HomeMould::Pce => !(8.0..304.0).contains(&x) || !(337.0..483.0).contains(&y),
         // Keep glitter flecks on the disc's printable surface, off the clear
-        // clamping hub and silver mirror ring.
-        HomeMould::Psx => (x - 156.0).hypot(y - 156.0) >= 55.0,
+        // clamping hub and narrow mirror ring.
+        HomeMould::Psx => (x - 156.0).hypot(y - 156.0) >= 32.0,
         HomeMould::PokemonMini => !mini_screw(x, y),
         _ => true,
     }

@@ -128,7 +128,7 @@ internal object HomeCartLabels {
         "sms_card" to floatArrayOf(18f / 312, 21f / 500, 279f / 312, 290f / 500),
         "lynx" to floatArrayOf(5f / 312, 69f / 326, 302f / 312, 211f / 326),
         "pokemini" to floatArrayOf(19f / 312, 107f / 300, 274f / 312, 149f / 300),
-        "psx" to floatArrayOf(14f / 312, 14f / 312, 284f / 312, 284f / 312),
+        "psx" to floatArrayOf(2f / 312, 2f / 312, 308f / 312, 308f / 312),
     )
 
     internal val ANY_REGION = listOf("us", "wor", "eu", "jp", "ss", "fr", "de", "uk", "sp", "it", "asi", "kr")

@@ -36,10 +36,10 @@ K = 3
 CX = W / 2.0        # 156.0
 CY = H / 2.0        # 156.0
 R_OUTER = 154.0     # outer polycarbonate rim (leaves 2 logical px AA margin)
-R_PRINT_OUT = 141.0 # outer printable label boundary (inside label well 14..298)
-R_PRINT_IN = 55.0   # inner printable label boundary (outside mirror hub ring)
-R_CLAMP = 44.0      # outer edge of translucent polycarbonate clamping ring
-R_STACK = 38.5      # embossed stacking ring ridge inside clamping area
+R_PRINT_OUT = 151.0 # outer printable label boundary (slim 3 px edge bevel, label well 2..310)
+R_PRINT_IN = 32.0   # inner printable label boundary (matches real PS1 CD hub proportion)
+R_CLAMP = 29.0      # outer edge of translucent polycarbonate clamping ring
+R_STACK = 26.0      # subtle stacking ring ridge inside clamping area
 R_HOLE = 22.0       # hollow center spindle hole radius
 
 # Slot bar logical geometry (720x58, 3x masters = 2160x174).
@@ -170,78 +170,69 @@ def generate_disc_assets():
             grain = hash2(px, py) * 1.6
 
             if r < R_CLAMP:
-                # Translucent polycarbonate clamping ring (r = 22..44)
-                # Subtle glassy highlight + crisp inner spindle hole bevel + stacking ring ridge
-                luma = 148.0 + base_grad + 16.0 * aniso + 10.0 * lit + grain * 0.6
-                alpha_f = 0.62 + 0.07 * abs(aniso)
+                # Slim translucent polycarbonate clamping ring (r = 22..29)
+                luma = 132.0 + base_grad + 10.0 * aniso + 6.0 * lit + grain * 0.5
+                alpha_f = 0.72 + 0.06 * abs(aniso)
 
-                # Inner spindle hole bevel (r = 22..25): catches light on bottom-right inner wall
-                if r < R_HOLE + 3.4:
-                    t_hole = 1.0 - smoothstep(R_HOLE + 0.3, R_HOLE + 3.4, r)
-                    luma += t_hole * (-42.0 * lit + 14.0)
-                    alpha_f = max(alpha_f, 0.62 + 0.30 * t_hole)
+                # Inner spindle hole bevel (r = 22..24.2)
+                if r < R_HOLE + 2.2:
+                    t_hole = 1.0 - smoothstep(R_HOLE + 0.2, R_HOLE + 2.2, r)
+                    luma += t_hole * (-18.0 * lit + 8.0)
+                    alpha_f = max(alpha_f, 0.72 + 0.20 * t_hole)
 
-                # Iconic concentric stacking ring ridge around r = 38.5
+                # Subtle concentric stacking ring ridge around r = 26.0
                 d_stack = abs(r - R_STACK)
-                if d_stack < 2.2:
-                    t_st = 1.0 - smoothstep(0.4, 2.2, d_stack)
+                if d_stack < 1.3:
+                    t_st = 1.0 - smoothstep(0.3, 1.3, d_stack)
                     ridge_sign = 1.0 if r < R_STACK else -1.0
-                    luma += t_st * (34.0 * lit * ridge_sign + 12.0)
-                    alpha_f = max(alpha_f, 0.62 + 0.24 * t_st)
+                    luma += t_st * (14.0 * lit * ridge_sign + 6.0)
+                    alpha_f = max(alpha_f, 0.72 + 0.16 * t_st)
 
-                # Subtle step at r = 43..44 where polycarbonate meets silver mirror ring
-                if r > R_CLAMP - 1.6:
-                    t_step = smoothstep(R_CLAMP - 1.6, R_CLAMP, r)
-                    luma -= 16.0 * t_step
+                # Subtle step at r = 28..29 where polycarbonate meets mirror ring
+                if r > R_CLAMP - 1.0:
+                    t_step = smoothstep(R_CLAMP - 1.0, R_CLAMP, r)
+                    luma -= 10.0 * t_step
                     alpha_f = alpha_f * (1.0 - t_step) + 0.94 * t_step
 
                 nl = clamp_u8(luma)
                 na = clamp_u8(disc_cov * alpha_f * 255.0)
-                op_val = clamp_u8(138.0 + 34.0 * (alpha_f - 0.62) / 0.32 + abs(luma - 148.0) * 0.35)
+                op_val = clamp_u8(150.0 + 30.0 * (alpha_f - 0.72) / 0.22 + abs(luma - 132.0) * 0.3)
             elif r < R_PRINT_IN:
-                # Metallic silver mirror hub band (r = 44..55)
-                # Bright reflective metal with sharp radial chrome flares & fine concentric lines
-                ring_wave = math.sin(r * 2.8) * 3.5
-                mirror_flare = 28.0 * (aniso ** 3 if aniso > 0 else -((-aniso) ** 3))
-                luma = 176.0 + 24.0 * aniso + mirror_flare + 12.0 * lit + ring_wave + grain * 0.4
-                # Crisp dark/light machined grooves at inner (44.5) and outer (54.4) mirror boundaries
-                if r < R_CLAMP + 1.5:
-                    t = 1.0 - smoothstep(R_CLAMP, R_CLAMP + 1.5, r)
-                    luma -= 34.0 * t
-                if r > R_PRINT_IN - 1.6:
-                    t = smoothstep(R_PRINT_IN - 1.6, R_PRINT_IN, r)
-                    luma -= 26.0 * t
+                # Slim metallic mirror hub band (r = 29..32)
+                ring_wave = math.sin(r * 3.0) * 2.0
+                mirror_flare = 16.0 * (aniso ** 3 if aniso > 0 else -((-aniso) ** 3))
+                luma = 152.0 + 14.0 * aniso + mirror_flare + 6.0 * lit + ring_wave + grain * 0.3
+                if r < R_CLAMP + 0.8:
+                    t = 1.0 - smoothstep(R_CLAMP, R_CLAMP + 0.8, r)
+                    luma -= 18.0 * t
+                if r > R_PRINT_IN - 0.9:
+                    t = smoothstep(R_PRINT_IN - 0.9, R_PRINT_IN, r)
+                    luma -= 14.0 * t
                 nl = clamp_u8(luma)
                 na = sa
-                op_val = clamp_u8(216.0 + abs(luma - 176.0) * 0.3)
+                op_val = clamp_u8(206.0 + abs(luma - 152.0) * 0.3)
             elif r < R_PRINT_OUT:
-                # Smooth printable CD face (r = 55..141), centered cleanly at 128!
+                # Smooth printable CD face (r = 32..151), centered cleanly at 128!
                 # Gentle anisotropic silkscreen/lacquer sheen + ultra-subtle concentric micro-grooves
                 micro = math.sin(r * 4.5) * 1.1
                 luma = 128.0 + base_grad + 11.5 * aniso + 4.0 * lit + micro + grain
-                # Tiny inner transition lip right outside mirror ring (r = 55..56.5)
-                if r < R_PRINT_IN + 1.5:
-                    t = 1.0 - smoothstep(R_PRINT_IN, R_PRINT_IN + 1.5, r)
-                    luma += 14.0 * t * (0.5 + 0.5 * lit)
+                if r < R_PRINT_IN + 1.0:
+                    t = 1.0 - smoothstep(R_PRINT_IN, R_PRINT_IN + 1.0, r)
+                    luma += 8.0 * t * (0.5 + 0.5 * lit)
                 nl = clamp_u8(luma)
                 na = sa
                 op_val = clamp_u8(176.0 + abs(luma - 128.0) * 0.45)
             else:
-                # Outer unprinted disc rim & polycarbonate bevel (r = 141..154)
-                luma = 136.0 + base_grad + 18.0 * aniso + 10.0 * lit + grain * 0.7
-                # Fine decorative groove at label boundary (r = 141..143)
-                if r < R_PRINT_OUT + 2.0:
-                    t = 1.0 - smoothstep(R_PRINT_OUT, R_PRINT_OUT + 2.0, r)
-                    luma -= 16.0 * t
-                # Outer translucent polycarbonate chamfer bevel (r = 150.5..154)
-                if r > R_OUTER - 3.6:
-                    t_edge = smoothstep(R_OUTER - 3.6, R_OUTER - 0.5, r)
-                    luma += t_edge * (58.0 * lit + 8.0)
+                # Slim outer polycarbonate rim & bevel (r = 151..154)
+                luma = 128.0 + base_grad + 8.0 * aniso + 4.0 * lit + grain * 0.5
+                if r > R_OUTER - 2.6:
+                    t_edge = smoothstep(R_OUTER - 2.6, R_OUTER - 0.4, r)
+                    luma += t_edge * (20.0 * lit + 6.0)
                 nl = clamp_u8(luma)
-                # Slight translucency on the very outermost 1.8 px clear rim edge
-                rim_a = 1.0 - 0.14 * smoothstep(R_OUTER - 2.2, R_OUTER - 0.4, r)
+                # Slight translucency on the outermost 1.5 px clear rim edge
+                rim_a = 1.0 - 0.16 * smoothstep(R_OUTER - 1.5, R_OUTER - 0.3, r)
                 na = clamp_u8(disc_cov * rim_a * 255.0)
-                op_val = clamp_u8(168.0 + abs(luma - 136.0) * 0.45)
+                op_val = clamp_u8(168.0 + abs(luma - 128.0) * 0.4)
 
             neutral[idx] = nl
             neutral[idx + 1] = nl

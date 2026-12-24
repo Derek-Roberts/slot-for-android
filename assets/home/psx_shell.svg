@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="312" height="312" viewBox="0 0 312 312">
   <path d="M310.0,156.0 A154.0,154.0 0 1,0 2.0,156.0 A154.0,154.0 0 1,0 310.0,156.0 Z M178.0,156.0 A22.0,22.0 0 1,1 134.0,156.0 A22.0,22.0 0 1,1 178.0,156.0 Z" fill="#ff00ff" fill-rule="evenodd"/>
-  <path d="M297.0,156.0 A141.0,141.0 0 1,0 15.0,156.0 A141.0,141.0 0 1,0 297.0,156.0 Z M211.0,156.0 A55.0,55.0 0 1,1 101.0,156.0 A55.0,55.0 0 1,1 211.0,156.0 Z" fill="#800080" fill-rule="evenodd"/>
-  <circle cx="156.0" cy="156.0" r="38.5" fill="none" stroke="#400040" stroke-width="2"/>
-  <circle cx="156.0" cy="156.0" r="44.0" fill="none" stroke="#400040" stroke-width="1.2"/>
-  <circle cx="156.0" cy="156.0" r="55.0" fill="none" stroke="#400040" stroke-width="1.2"/>
+  <path d="M307.0,156.0 A151.0,151.0 0 1,0 5.0,156.0 A151.0,151.0 0 1,0 307.0,156.0 Z M188.0,156.0 A32.0,32.0 0 1,1 124.0,156.0 A32.0,32.0 0 1,1 188.0,156.0 Z" fill="#800080" fill-rule="evenodd"/>
+  <circle cx="156.0" cy="156.0" r="26.0" fill="none" stroke="#400040" stroke-width="2"/>
+  <circle cx="156.0" cy="156.0" r="29.0" fill="none" stroke="#400040" stroke-width="1.2"/>
+  <circle cx="156.0" cy="156.0" r="32.0" fill="none" stroke="#400040" stroke-width="1.2"/>
 </svg>

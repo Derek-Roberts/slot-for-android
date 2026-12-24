@@ -895,13 +895,13 @@ fn label_frame(m: HomeMould, x: f32, y: f32, w: f32, h: f32) -> f32 {
             let side = (1.5 - x).max(x - (w - 1.5));
             (y - foot + 0.5).max(side + 0.5).clamp(0.0, 1.0)
         }
-        // PlayStation 1 CD: annular printable ring (r in 55..141 logical px),
-        // keeping the outer disc rim, silver mirror hub, polycarbonate
-        // clamping ring, and hollow center spindle hole uncovered.
+        // PlayStation 1 CD: annular printable ring (r in 32..151 logical px),
+        // keeping the slim polycarbonate edge rim, narrow mirror hub, clamping
+        // ring, and hollow center spindle hole uncovered.
         HomeMould::Psx => {
             let r = (x - w / 2.0).hypot(y - h / 2.0);
-            let outer = (r - 141.0 + 0.5).clamp(0.0, 1.0);
-            let inner = (55.0 - r + 0.5).clamp(0.0, 1.0);
+            let outer = (r - 151.0 + 0.5).clamp(0.0, 1.0);
+            let inner = (32.0 - r + 0.5).clamp(0.0, 1.0);
             outer.max(inner)
         }
         _ => 0.0,

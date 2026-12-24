@@ -282,7 +282,7 @@ static ARTS: [MouldArt; 28] = [
     // hollow center spindle hole and an annular printable label ring
     // (cart::label_frame). Flips to its optical underside to pick between
     // SwanStation and PCSX ReARMed.
-    art!("psx", 312, (14, 14, 284, 284),
+    art!("psx", 312, (2, 2, 308, 308),
         [(0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)],
         (0.0, 0.0, 0.0, 0.0), [24, 24, 28],
         None,

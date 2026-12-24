@@ -2,7 +2,7 @@
 //! curved track rasterizer, incremental burn patches, perspective flip math,
 //! procedural optical sprites, and 2x-speed state machine.
 //!
-//! Layout on the obsidian-black optical underside (312x312 logical, `R_PRINT_IN=55..R_PRINT_OUT=141`):
+//! Layout on the obsidian-black optical underside (312x312 logical, `R_PRINT_IN=32..R_PRINT_OUT=151`):
 //! - Outer track (`r = 112..138`, mid `125`, top arc): `SwanStation`
 //! - Middle track (`r = 85..111`, mid `98`, bottom arc, inverted 180 deg): game title
 //! - Inner track (`r = 58..84`, mid `71`, top arc): `PCSX ReARMed`
@@ -28,10 +28,10 @@ pub const DISC_SIZE: u32 = 312;
 pub const CX: f32 = 156.0;
 pub const CY: f32 = 156.0;
 pub const R_OUTER: f32 = 154.0;
-pub const R_PRINT_OUT: f32 = 141.0;
-pub const R_PRINT_IN: f32 = 55.0;
-pub const R_CLAMP: f32 = 44.0;
-pub const R_STACK: f32 = 38.5;
+pub const R_PRINT_OUT: f32 = 151.0;
+pub const R_PRINT_IN: f32 = 32.0;
+pub const R_CLAMP: f32 = 29.0;
+pub const R_STACK: f32 = 26.0;
 pub const R_HOLE: f32 = 22.0;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
