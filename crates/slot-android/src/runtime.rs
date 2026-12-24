@@ -97,6 +97,8 @@ enum Input {
     Touch(u8, f32, f32, i64),
     /// A key of one of Android's input devices (Settings > Controls).
     PadKey { device: i32, code: i32, pressed: bool, stick: bool },
+    /// Normalized analog thumbstick axes from an Android input device.
+    PadSticks { device: i32, lx: f32, ly: f32, rx: f32, ry: f32 },
     /// Every controller connected now.
     Controllers(Vec<crate::controls::Device>),
     // Predefined shelf UI states from Android: no untrusted or long text on GL.
@@ -259,6 +261,60 @@ const CART_EJECT_SFX: i32 = 2;
 // Exact upstream Slot timeline: 450ms mechanical seating + 280ms hold.
 const INSERT_S: f32 = 0.73;
 const SEATED_AT: f32 = 0.45;
+// Seated PSX disc spin-up and fade to black before core init (matching
+// cloudwithax/unslot's launch feel so heavy disc cores never hitch the spin).
+const DISC_SPIN_S: f32 = 0.9;
+const DISC_SPIN_UP_S: f32 = 0.5;
+const DISC_SPIN_RAD_S: f32 = 4.0 * std::f32::consts::PI;
+const DISC_DARK_S: f32 = 0.35;
+const DISC_LAUNCH_S: f32 = INSERT_S + DISC_SPIN_S + DISC_DARK_S;
+
+fn disc_turn(inserted_for: f32) -> f32 {
+    if inserted_for <= SEATED_AT {
+        return 0.0;
+    }
+    let s = inserted_for - SEATED_AT;
+    if s < DISC_SPIN_UP_S {
+        DISC_SPIN_RAD_S * s * s / (2.0 * DISC_SPIN_UP_S)
+    } else {
+        DISC_SPIN_RAD_S * (s - DISC_SPIN_UP_S / 2.0)
+    }
+}
+
+fn disc_dim(inserted_for: f32) -> f32 {
+    let start = INSERT_S + DISC_SPIN_S;
+    if inserted_for <= start {
+        0.0
+    } else {
+        ((inserted_for - start) / DISC_DARK_S).clamp(0.0, 1.0)
+    }
+}
+
+#[cfg(test)]
+mod disc_launch_tests {
+    use super::*;
+
+    #[test]
+    fn psx_disc_spins_up_after_seating_and_fades_to_black_before_launch() {
+        assert_eq!(disc_turn(0.0), 0.0);
+        assert_eq!(disc_turn(SEATED_AT), 0.0);
+        let mid = disc_turn(SEATED_AT + DISC_SPIN_UP_S * 0.5);
+        let full = disc_turn(SEATED_AT + DISC_SPIN_UP_S);
+        let later = disc_turn(INSERT_S + DISC_SPIN_S);
+        assert!(mid > 0.0 && full > mid && later > full);
+        // Constant angular velocity after spin-up.
+        let dt = 0.25;
+        let dtheta = disc_turn(SEATED_AT + DISC_SPIN_UP_S + dt) - full;
+        assert!((dtheta - DISC_SPIN_RAD_S * dt).abs() < 1e-4);
+
+        assert_eq!(disc_dim(0.0), 0.0);
+        assert_eq!(disc_dim(INSERT_S + DISC_SPIN_S), 0.0);
+        let half = disc_dim(INSERT_S + DISC_SPIN_S + DISC_DARK_S * 0.5);
+        assert!((half - 0.5).abs() < 1e-4);
+        assert_eq!(disc_dim(DISC_LAUNCH_S), 1.0);
+        assert_eq!(disc_dim(DISC_LAUNCH_S + 1.0), 1.0);
+    }
+}
 // Original Slot starts the 48-kHz insert clip 97ms before the cart seats,
 // so the recorded contact lands at 450ms, not 143ms early.
 const INSERT_SOUND_LEAD_S: f32 = 0.097;
@@ -2026,6 +2082,7 @@ struct Engine {
     pad_devices: Vec<crate::controls::Device>,
     pad_held: crate::controls::Held,
     buttons2: u16,
+    sticks: [slot_retro::Sticks; 2],
     unseen2: u16,
     held_releases2: u16,
     controls_listen: Option<crate::controls::Listen>,
@@ -2676,6 +2733,8 @@ impl Engine {
             }
             Input::PadKey { device, code, pressed, stick } =>
                 self.pad_key(device, code, pressed, stick),
+            Input::PadSticks { device, lx, ly, rx, ry } =>
+                self.pad_sticks(device, lx, ly, rx, ry),
             Input::Controllers(devices) => self.controllers_changed(devices),
             Input::Touch(action, x, y, ms) => {
                 if !self.collection_picker_touch(action,x,y) && !self.collection_edit_touch(action,x,y,ms) {self.touch(action,x,y,ms);}
@@ -3355,6 +3414,9 @@ impl Engine {
                     // the remote frame has not arrived. NEVER invent a solo
                     // frame or perform speculative Run-Ahead on a held link.
                     session.set_port2(self.buttons2);
+                    let menu_open = !matches!(self.overlay, ShelfOverlay::None);
+                    session.set_sticks(0, if menu_open { [0; 4] } else { self.sticks[0] });
+                    session.set_sticks(1, if menu_open { [0; 4] } else { self.sticks[1] });
                     let advanced = session.advance(self.buttons, live.turbo,
                         live.rewind && !session.linked());
                     let timing = session.last_step_timings();
@@ -3557,24 +3619,34 @@ impl Engine {
             let build_started = Instant::now();
             let mut commands = Vec::new();
             if self.screen_power < 1.0 {
-                // Native Slot v1.7 draws the seated cart and slot behind the
-                // CRT picture while the LCD grows to full width (220ms).
-                // We use the existing GamePass screen-power shader, without
-                // adding a separate full-screen fade or extra libretro frames.
-                let shelf = &self.shelves[self.active];
-                if let Some(cart) = shelf.carts.get(shelf.index) {
-                    let (rest, scale) = shelf.selected_at();
-                    slot_ui::draw_ground_tinted(None, 0.0, &mut commands);
-                    SlotChrome {
-                        cart, face: shelf.face(shelf.index), rest, scale,
-                        seat: self.progress, alert: None, dim: 0.0,
-                        screen: self.screen_power, game: true, over: false,
-                        slot_faces: pick_slot_faces(self.slot_faces, self.home_slot_faces, Some(cart)),
-                    }.draw_with_cast_shadow(&mut commands, transition_back, transition_front,
-                    pick_closer(self.slot_faces, self.home_closers, Some(cart)),
-                    !self.inserted && self.progress > 0.0, shelf.cast_shadow(shelf.index));
-                } else {
+                // PSX already faded to black after its seated disc spin-up:
+                // open the game screen cleanly out of black.
+                if cart_platform == Platform::Psx {
+                    commands.push(Draw::Rect {
+                        x: 0.0, y: 0.0, w: out_w() as f32, h: OUT_H as f32,
+                        colour: [0.0, 0.0, 0.0, 1.0],
+                    });
                     commands.push(Draw::Game);
+                } else {
+                    // Native Slot v1.7 draws the seated cart and slot behind the
+                    // CRT picture while the LCD grows to full width (220ms).
+                    // We use the existing GamePass screen-power shader, without
+                    // adding a separate full-screen fade or extra libretro frames.
+                    let shelf = &self.shelves[self.active];
+                    if let Some(cart) = shelf.carts.get(shelf.index) {
+                        let (rest, scale) = shelf.selected_at();
+                        slot_ui::draw_ground_tinted(None, 0.0, &mut commands);
+                        SlotChrome {
+                            cart, face: shelf.face(shelf.index), rest, scale,
+                            seat: self.progress, alert: None, dim: 0.0,
+                            screen: self.screen_power, game: true, over: false,
+                            slot_faces: pick_slot_faces(self.slot_faces, self.home_slot_faces, Some(cart)),
+                        }.draw_with_cast_shadow(&mut commands, transition_back, transition_front,
+                        pick_closer(self.slot_faces, self.home_closers, Some(cart)),
+                        !self.inserted && self.progress > 0.0, shelf.cast_shadow(shelf.index));
+                    } else {
+                        commands.push(Draw::Game);
+                    }
                 }
             } else {
                 commands.push(Draw::Game);
@@ -3945,6 +4017,14 @@ impl Engine {
             // An Android game's screen comes on as a game's, black, and
             // stays on while Android plays it (frame_steps).
             let android_screen = self.android_powering || self.android_handed;
+            let (turn, fade_black) = if self.inserted && self.game.is_none()
+                && cart.platform == Platform::Psx
+            {
+                let elapsed = self.insert_started.map_or(0.0, |t| t.elapsed().as_secs_f32());
+                (disc_turn(elapsed), disc_dim(elapsed))
+            } else {
+                (0.0, 0.0)
+            };
             SlotChrome {
                 cart,
                 face: shelf.face(shelf.index),
@@ -3958,9 +4038,15 @@ impl Engine {
                 over: !android_screen,
                 slot_faces: pick_slot_faces(self.slot_faces, self.home_slot_faces, Some(cart)),
             }
-            .draw_with_cast_shadow(&mut commands,selected_clear_back,selected_clear_front,
+            .draw_with_cast_shadow_turned(&mut commands,selected_clear_back,selected_clear_front,
                 pick_closer(self.slot_faces, self.home_closers, Some(cart)),
-                !self.inserted && self.progress > 0.0, shelf.cast_shadow(shelf.index));
+                !self.inserted && self.progress > 0.0, shelf.cast_shadow(shelf.index), turn);
+            if fade_black > 0.0 {
+                commands.push(Draw::Rect {
+                    x: 0.0, y: 0.0, w: out_w() as f32, h: OUT_H as f32,
+                    colour: [0.0, 0.0, 0.0, fade_black],
+                });
+            }
         }
         self.draw_shelf_hints(&mut commands);
         crate::frame_watch::span(crate::frame_watch::SPAN_SHELF, shelf_at.elapsed());

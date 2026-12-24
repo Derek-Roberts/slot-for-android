@@ -362,6 +362,15 @@ impl Engine {
         controls::port_rows(fp.is_some(), cz)
     }
 
+    /// Normalized analog thumbstick axes from an Android input device.
+    pub(super) fn pad_sticks(&mut self, device: i32, lx: f32, ly: f32, rx: f32, ry: f32) {
+        let fp = self.device_fp(device);
+        let Some(port) = self.controls.port_of(&fp) else { return };
+        if let Some(slot) = self.sticks.get_mut(port) {
+            *slot = controls::scale_sticks(lx, ly, rx, ry);
+        }
+    }
+
     /// A key from one of Android's input devices.
     pub(super) fn pad_key(&mut self, device: i32, code: i32, pressed: bool, stick: bool) {
         let held = if stick { code | STICK_KEY } else { code };
@@ -578,6 +587,9 @@ impl Engine {
                         Sink::Nowhere => {}
                     }
                 }
+            }
+            if let Some(port) = self.controls.port_of(&device.fp) {
+                if let Some(slot) = self.sticks.get_mut(port) { *slot = [0; 4]; }
             }
             if self.pad_connected(&device.fp) { continue; }
             let Some(port) = self.controls.port_of(&device.fp) else { continue };

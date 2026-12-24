@@ -137,6 +137,7 @@ impl Engine {
         self.pad_held = Default::default();
         // Android won't tell the releases of keys held while away.
         self.buttons2 = 0;
+        self.sticks = [[0; 4]; 2];
         self.unseen2 = 0;
         self.held_releases2 = 0;
         self.controls_listen = None;

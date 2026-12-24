@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use libloading::Library;
 
-use crate::core::{AvInfo, ButtonMask, CoreError, PdHud, RetroCore, Throttle, GBA_H, GBA_W};
+use crate::core::{AvInfo, ButtonMask, CoreError, PdHud, RetroCore, Sticks, Throttle, GBA_H, GBA_W};
 use crate::ffi::*;
 use crate::link::Link;
 use crate::rumble::Rumble;
@@ -53,6 +53,7 @@ struct Host {
     format: PixelFormat,
     audio: Vec<i16>,
     inputs: [u16; 2],
+    sticks: [Sticks; 2],
     /// A second local player's buttons (NES, SNES, Mega Drive) for solo frames.
     port2: u16,
     /// The finger on the picture, as libretro's pointer reads it: x, y
@@ -965,8 +966,11 @@ unsafe extern "C" fn audio_batch(data: *const i16, frames: usize) -> usize {
 
 unsafe extern "C" fn input_poll() {}
 
-unsafe extern "C" fn input_state(port: c_uint, device: c_uint, _index: c_uint, id: c_uint) -> i16 {
-    if device == DEVICE_POINTER {
+unsafe extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
+    // Low byte is the base libretro device; upper bits carry core subclasses
+    // (e.g. SwanStation DualShock 261, PCSX ReARMed DualShock 517).
+    let base_device = device & 0xff;
+    if base_device == DEVICE_POINTER {
         if port != 0 { return 0; }
         return with_host(|h| {
             let (x, y, pressed) = h.pointer;
@@ -979,20 +983,22 @@ unsafe extern "C" fn input_state(port: c_uint, device: c_uint, _index: c_uint, i
             }
         }).unwrap_or(0);
     }
-    if device == DEVICE_ANALOG {
-        // Phase 1 PS1 DualShock uses D-pad + rumble with centered analog axes.
-        return 0;
-    }
-    if device != DEVICE_JOYPAD {
-        return 0;
-    }
     with_host(|h| {
         let Some(&input) = h.inputs.get(port as usize) else {
             return 0;
         };
-        match id {
-            JOYPAD_MASK => input as i16,
-            _ if id < 16 => ((input >> id) & 1) as i16,
+        match (base_device, index) {
+            (DEVICE_JOYPAD, _) => match id {
+                JOYPAD_MASK => input as i16,
+                _ if id < 16 => ((input >> id) & 1) as i16,
+                _ => 0,
+            },
+            (DEVICE_ANALOG, DEVICE_INDEX_ANALOG_BUTTON) if id < 16 => {
+                if (input >> id) & 1 != 0 { i16::MAX } else { 0 }
+            }
+            (DEVICE_ANALOG, 0 | 1) if id < 2 => {
+                h.sticks[port as usize][(index * 2 + id) as usize]
+            }
             _ => 0,
         }
     })
@@ -1261,6 +1267,7 @@ impl LibretroCore {
             format: PixelFormat::default(),
             audio: Vec::new(),
             inputs: [0; 2],
+            sticks: [[0; 4]; 2],
             port2: 0,
             pointer: (0, 0, false),
             shut_down: false,
@@ -1816,6 +1823,12 @@ impl RetroCore for LibretroCore {
         self.host.port2 = input.0;
     }
 
+    fn set_sticks(&mut self, port: usize, sticks: Sticks) {
+        if let Some(slot) = self.host.sticks.get_mut(port) {
+            *slot = sticks;
+        }
+    }
+
     fn shut_down(&self) -> bool { self.host.shut_down }
 
     fn link_step_fault(&self) -> bool {
@@ -2210,6 +2223,7 @@ mod tests {
             format: PixelFormat::Xrgb8888,
             audio: Vec::new(),
             inputs: [0; 2],
+            sticks: [[0; 4]; 2],
             port2: 0,
             pointer: (0, 0, false),
             shut_down: false,
@@ -4239,6 +4253,34 @@ mod tests {
         assert_eq!(ram[0x1FFFFF], 0x34);
         assert_eq!(coverage[0], 1);
         assert_eq!(coverage[0x1FFFFF], 1);
+    }
+
+    #[test]
+    fn analog_input_state_serves_dualshock_subclasses_sticks_and_buttons() {
+        let mut host = host_with(HashMap::new(), false);
+        host.inputs = [ButtonMask::B | ButtonMask::L2 | ButtonMask::R2, 0];
+        host.sticks = [[-16_384, 32_767, 12_345, -20_000], [100, -200, 300, -400]];
+        let _active = Active::bind(&mut host);
+
+        for device in [DEVICE_ANALOG, DEVICE_PSX_DUALSHOCK, DEVICE_PCSX_REARMED_DUALSHOCK] {
+            assert_eq!(unsafe { input_state(0, device, 0, 0) }, -16_384);
+            assert_eq!(unsafe { input_state(0, device, 0, 1) }, 32_767);
+            assert_eq!(unsafe { input_state(0, device, 1, 0) }, 12_345);
+            assert_eq!(unsafe { input_state(0, device, 1, 1) }, -20_000);
+            assert_eq!(unsafe { input_state(0, device, 0, 2) }, 0);
+            assert_eq!(unsafe { input_state(0, device, 3, 0) }, 0);
+            // Analog button readings for held digital bits.
+            assert_eq!(unsafe { input_state(0, device, DEVICE_INDEX_ANALOG_BUTTON, 0) }, i16::MAX);
+            assert_eq!(unsafe { input_state(0, device, DEVICE_INDEX_ANALOG_BUTTON, 12) }, i16::MAX);
+            assert_eq!(unsafe { input_state(0, device, DEVICE_INDEX_ANALOG_BUTTON, 13) }, i16::MAX);
+            assert_eq!(unsafe { input_state(0, device, DEVICE_INDEX_ANALOG_BUTTON, 8) }, 0);
+        }
+        // Port 1 and out-of-range port.
+        assert_eq!(unsafe { input_state(1, DEVICE_ANALOG, 0, 0) }, 100);
+        assert_eq!(unsafe { input_state(1, DEVICE_ANALOG, 1, 1) }, -400);
+        assert_eq!(unsafe { input_state(2, DEVICE_ANALOG, 0, 0) }, 0);
+        // Subclassed joypad still reads digital bits.
+        assert_eq!(unsafe { input_state(0, DEVICE_JOYPAD | (1 << 8), 0, 0) }, 1);
     }
 
 }

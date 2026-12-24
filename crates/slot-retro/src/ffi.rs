@@ -111,6 +111,7 @@ pub const PIXEL_FORMAT_XRGB8888: c_uint = 1;
 pub const PIXEL_FORMAT_RGB565: c_uint = 2;
 pub const DEVICE_JOYPAD: c_uint = 1;
 pub const DEVICE_ANALOG: c_uint = 5;
+pub const DEVICE_INDEX_ANALOG_BUTTON: c_uint = 2;
 /// RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 0) = (1 << 8) | 5 = 261:
 /// SwanStation's Analog Controller (DualShock). Note: (2 << 8) | 5 = 517 is
 /// SwanStation's SCPH-1110 Analog Joystick, which breaks digital-only games

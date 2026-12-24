@@ -572,6 +572,7 @@ impl Engine {
             pad_devices: Vec::new(),
             pad_held: Default::default(),
             buttons2: 0,
+            sticks: [[0; 4]; 2],
             unseen2: 0,
             held_releases2: 0,
             controls_listen: None,

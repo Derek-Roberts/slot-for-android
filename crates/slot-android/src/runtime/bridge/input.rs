@@ -103,6 +103,25 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePadKey(
         .push_back(Input::PadKey { device, code: key, pressed: pressed != 0, stick: stick != 0 });
 }
 
+/// Normalized analog stick axes for an Android input device (`-1.0..=1.0`,
+/// left and up negative). Coalesces pending samples for the same device so
+/// high-rate motion events never bloat the input queue.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePadSticks(
+    _env: *mut c_void, _activity: *mut c_void,
+    device: i32, lx: f32, ly: f32, rx: f32, ry: f32,
+) {
+    let mut input = INPUT.lock().unwrap_or_else(|poison| poison.into_inner());
+    let sample = Input::PadSticks { device, lx, ly, rx, ry };
+    if let Some(existing) = input.iter_mut().rev()
+        .find(|e| matches!(e, Input::PadSticks { device: d, .. } if *d == device))
+    {
+        *existing = sample;
+    } else {
+        input.push_back(sample);
+    }
+}
+
 /// A controller key as slot.'s menus read it (Settings > Controls), for
 /// Android's own pages: Apps, slot.'s dialogs, the RetroAchievements account.
 #[unsafe(no_mangle)]
