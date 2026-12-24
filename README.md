@@ -63,7 +63,7 @@ The [Wiki](https://github.com/Baggio94/slot-for-android/wiki) covers everything,
 ## Credits & License
 
 
-Thanks to **[Brandon Kowalski](https://github.com/BrandonKowalski/slot)**, creator of the original [slot.](https://slot-cfw.fyi/), **[Markus](https://github.com/MarkusMaribu)** for its artwork, and to the authors of the emulation cores, shaders, overlays and tools slot. for Android uses.
+Thanks to **[Brandon Kowalski](https://github.com/BrandonKowalski/slot)**, creator of the original [slot.](https://slot-cfw.fyi/), **[Markus](https://github.com/MarkusMaribu)** for its artwork, **[cloudwithax/unslot](https://github.com/cloudwithax/unslot)** (GPL-3.0) for its analog stick / radial deadzone, seated disc spin-up, and disc fallback label fit designs, and to the authors of the emulation cores, shaders, overlays and tools slot. for Android uses.
 
 The full list of contributors and third-party acknowledgements is available on the [Credits](https://github.com/Baggio94/slot-for-android/wiki/Credits) page.
 
