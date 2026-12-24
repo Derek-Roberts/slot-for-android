@@ -418,4 +418,63 @@ class RommTest {
         // Platform must match.
         assertNull(Romm.matchingCachedGame(Systems.NES, "Silent Hill.nes", "Silent Hill", cached))
     }
+
+    @Test
+    fun folderBasedPsxGamesRouteThroughArchiveExtraction() {
+        fun psx(id: Long, file: String, multi: Boolean = false) =
+            Romm.Game(id, Systems.PSX, "psx", file, file, 100L, "", "USA", "", multi, 405)
+
+        // RomM 5.x folder-based multi-disc games report multi=false and no extension.
+        assertTrue(Romm.needsPsxArchive(psx(2540L, "Metal Gear Solid", multi = false)))
+        assertTrue(Romm.needsPsxArchive(psx(2634L, "Xenogears", multi = false)))
+        assertTrue(Romm.needsPsxArchive(psx(2555L, "Oddworld - Abe's Exoddus", multi = false)))
+        // Folder names containing dots still lack a playable PSX extension.
+        assertTrue(Romm.needsPsxArchive(psx(3000L, "R.C. Stunt Copter", multi = false)))
+        // Zipped and explicitly multi-file entries always unpack.
+        assertTrue(Romm.needsPsxArchive(psx(10L, "Final Fantasy VII.zip", multi = false)))
+        assertTrue(Romm.needsPsxArchive(psx(11L, "Final Fantasy VII.ZIP", multi = false)))
+        assertTrue(Romm.needsPsxArchive(psx(12L, "Crash.chd", multi = true)))
+        // Single playable PSX disc files download directly.
+        assertFalse(Romm.needsPsxArchive(psx(20L, "Crash.chd", multi = false)))
+        assertFalse(Romm.needsPsxArchive(psx(21L, "Crash.pbp", multi = false)))
+        assertFalse(Romm.needsPsxArchive(psx(22L, "Crash.cue", multi = false)))
+        assertFalse(Romm.needsPsxArchive(psx(23L, "Crash.iso", multi = false)))
+        assertFalse(Romm.needsPsxArchive(psx(24L, "Crash.m3u", multi = false)))
+        assertFalse(Romm.needsPsxArchive(psx(25L, "Crash.CHD", multi = false)))
+        // Non-PSX platforms never use PSX archive extraction.
+        assertFalse(Romm.needsPsxArchive(Romm.Game(30L, Systems.GBA, "gba", "Extensionless", "Extensionless", 1L, "", multi = true)))
+
+        // ZIP magic bytes (PK\x03\x04) and HTTP header detection.
+        assertTrue(Romm.isZipHeader(byteArrayOf(0x50, 0x4B, 0x03, 0x04)))
+        assertTrue(Romm.isZipHeader(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00), 4))
+        assertFalse(Romm.isZipHeader(byteArrayOf(0x50, 0x4B, 0x03), 3))
+        assertFalse(Romm.isZipHeader("MComprHD".toByteArray()))
+        assertFalse(Romm.isZipHeader(byteArrayOf(0x00, 0x50, 0x42, 0x50)))
+        assertTrue(Romm.looksLikeZipResponse("application/zip", null))
+        assertTrue(Romm.looksLikeZipResponse("application/x-zip-compressed; charset=binary", null))
+        assertTrue(Romm.looksLikeZipResponse("application/octet-stream", "attachment; filename=\"Metal Gear Solid.zip\""))
+        assertFalse(Romm.looksLikeZipResponse("application/octet-stream", "attachment; filename=\"Crash.chd\""))
+
+        // RomM 5.x serves folder-based multi-disc archives without .zip; fall back to .zip for older RomM.
+        assertEquals(
+            listOf(
+                "/api/roms/2540/content/Metal%20Gear%20Solid",
+                "/api/roms/2540/content/Metal%20Gear%20Solid.zip",
+            ),
+            Romm.psxArchiveContentPaths(psx(2540L, "Metal Gear Solid"))
+        )
+        assertEquals(
+            listOf("/api/roms/10/content/Final%20Fantasy%20VII.zip"),
+            Romm.psxArchiveContentPaths(psx(10L, "Final Fantasy VII.zip"))
+        )
+    }
+
+    @Test
+    fun hasMultipleFilesFlagMarksRommGamesAsMulti() {
+        assertFalse(Romm.isMultiGame(multi = false, hasMultipleFiles = false, fileCount = 0))
+        assertFalse(Romm.isMultiGame(multi = false, hasMultipleFiles = false, fileCount = 1))
+        assertTrue(Romm.isMultiGame(multi = true, hasMultipleFiles = false, fileCount = 0))
+        assertTrue(Romm.isMultiGame(multi = false, hasMultipleFiles = true, fileCount = 0))
+        assertTrue(Romm.isMultiGame(multi = false, hasMultipleFiles = false, fileCount = 2))
+    }
 }

@@ -93,6 +93,11 @@ internal fun Romm.readGamesPage(reader: JsonReader, system: Console, into: Mutab
     return GamesPage(items, total, false)
 }
 
+/** True when a `/api/roms` item represents a multi-file game (RomM 4's
+ *  `multi`, RomM 5's `has_multiple_files`, or more than one `files` entry). */
+internal fun Romm.isMultiGame(multi: Boolean, hasMultipleFiles: Boolean, fileCount: Int): Boolean =
+    multi || hasMultipleFiles || fileCount > 1
+
 /** One game of a page, with only the fields slot. keeps; null when it
  *  is missing from the server's disk or has no plain file name. */
 internal fun Romm.readGame(reader: JsonReader, system: Console): Game? {
@@ -100,6 +105,7 @@ internal fun Romm.readGame(reader: JsonReader, system: Console): Game? {
     var id = 0L
     var missing = false
     var multi = false
+    var hasMultipleFiles = false
     var file = ""
     var stem = ""
     var size = -1L
@@ -120,6 +126,7 @@ internal fun Romm.readGame(reader: JsonReader, system: Console): Game? {
             "id" -> id = string().toLongOrNull() ?: 0L
             "missing_from_fs" -> missing = if (reader.peek() == JsonToken.BOOLEAN) reader.nextBoolean() else { reader.skipValue(); false }
             "multi" -> multi = if (reader.peek() == JsonToken.BOOLEAN) reader.nextBoolean() else { reader.skipValue(); false }
+            "has_multiple_files" -> hasMultipleFiles = if (reader.peek() == JsonToken.BOOLEAN) reader.nextBoolean() else { reader.skipValue(); false }
             "fs_name" -> file = string()
             "fs_name_no_ext" -> stem = string()
             "fs_size_bytes" -> size = string().toLongOrNull() ?: -1L
@@ -154,7 +161,8 @@ internal fun Romm.readGame(reader: JsonReader, system: Console): Game? {
         ?: fileCrcs.singleOrNull()?.takeIf { fileCount == 1 && it.length == 8 }
     return Game(id, system.platform, system.slug, file, title.trim(), size,
         crcHash?.uppercase(Locale.ROOT).orEmpty(), regions.joinToString(", "),
-        revision.takeIf { it != "null" }.orEmpty().trim(), multi || fileCount > 1,
+        revision.takeIf { it != "null" }.orEmpty().trim(),
+        isMultiGame(multi, hasMultipleFiles, fileCount),
         system.id)
 }
 

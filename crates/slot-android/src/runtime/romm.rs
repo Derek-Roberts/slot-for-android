@@ -268,6 +268,22 @@ fn cart_of(entry: &RommEntry) -> Option<(Platform, Cart)> {
     }))
 }
 
+/// Matches Android's FAT filename sanitization (`Romm.storedName`) and
+/// lowercases ASCII so `ON SHELF` matches even when titles contain `:`,
+/// `?`, `*`, etc.
+fn shelf_key(name: &str) -> String {
+    name.trim()
+        .chars()
+        .map(|c| {
+            if (c as u32) < 0x20 || c == '\x7f' || "\"*/:<>?\\|".contains(c) {
+                '_'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect()
+}
+
 /// The page's systems from the server's games, sorted as the shelf sorts.
 fn systems_of(entries: &[RommEntry], shelf: impl Fn(Platform, &str) -> bool) -> Vec<System> {
     let mut grouped: Vec<Vec<(i64, Cart)>> = (0..Platform::ALL.len()).map(|_| Vec::new()).collect();
@@ -353,14 +369,14 @@ impl Engine {
         self.overlay = to;
     }
 
-    /// Every local cart's system and name, lowercased, to look each server
+    /// Every local cart's system and normalized name, to look each server
     /// game up at once (beta21.4: a scan of the shelf per game took the
     /// page's opening 140 ms on the KPA).
     fn local_names(&self) -> HashSet<(usize, String)> {
         let racks = (0..Platform::ALL.len()).map(|rack| (rack, rack))
             .chain(std::iter::once((VIDEO_RACK, Platform::Gba as usize)));
         racks.filter_map(|(rack, platform)| self.shelves.get(rack).map(|shelf| (platform, shelf)))
-            .flat_map(|(platform, shelf)| shelf.carts.iter().map(move |c| (platform, c.stem.to_ascii_lowercase())))
+            .flat_map(|(platform, shelf)| shelf.carts.iter().map(move |c| (platform, shelf_key(&c.stem))))
             .collect()
     }
 
@@ -385,7 +401,7 @@ impl Engine {
         let Some(page) = self.romm.as_ref() else { return };
         let filter = page.filter.clone();
         let local = self.local_names();
-        let on_shelf = |p: Platform, stem: &str| local.contains(&(p as usize, stem.to_ascii_lowercase()));
+        let on_shelf = |p: Platform, stem: &str| local.contains(&(p as usize, shelf_key(stem)));
         let shown: Vec<RommEntry> = page.all.iter().filter(|entry| {
             let on_shelf = Platform::parse(&entry.platform).is_some_and(|p| on_shelf(p, entry.title.trim()));
             filter.keeps(entry, on_shelf)
@@ -1135,6 +1151,13 @@ mod tests {
             gb_japan: false, gb_cgb_flag: None, file: String::new(), size: -1, region: String::new(),
             version: String::new(), favorite: false,
         }
+    }
+
+    #[test]
+    fn shelf_key_matches_android_sanitized_names() {
+        assert_eq!(shelf_key("Metal Gear Solid"), "metal gear solid");
+        assert_eq!(shelf_key("Game: Subtitle"), shelf_key("Game_ Subtitle"));
+        assert_eq!(shelf_key("Who? What* (A|B)"), shelf_key("Who_ What_ (A_B)"));
     }
 
     #[test]
