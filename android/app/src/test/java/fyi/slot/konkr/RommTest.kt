@@ -1,5 +1,7 @@
 package fyi.slot.konkr
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -300,5 +302,96 @@ class RommTest {
         assertEquals("Game.cue", Romm.selectPrimaryPsxFile(listOf("Game.bin", "Game.cue")))
         assertEquals("Game.chd", Romm.selectPrimaryPsxFile(listOf("Game.chd", "readme.txt")))
         assertNull(Romm.selectPrimaryPsxFile(listOf("readme.txt", "cover.png")))
+    }
+
+    @Test
+    fun rommResourcePathsAreValidatedAndSpacesEncoded() {
+        assertEquals(
+            "roms/405/2447/physical/physical.png",
+            Romm.safeResourcePath("roms/405/2447/physical/physical.png")
+        )
+        assertEquals(
+            "roms/405/2447/physical/physical.png",
+            Romm.safeResourcePath("/roms/405/2447/physical/physical.png")
+        )
+        assertEquals(
+            "roms/405/2447/physical/physical.png?ts=2026-12-23%2012:34:56",
+            Romm.safeResourcePath("roms/405/2447/physical/physical.png?ts=2026-12-23 12:34:56")
+        )
+        assertEquals(
+            "roms/405/2447/physical/my%20disc.png",
+            Romm.safeResourcePath("/roms/405/2447/physical/my disc.png")
+        )
+        assertEquals(
+            "roms/405/2447/physical/Mr..png",
+            Romm.safeResourcePath("roms/405/2447/physical/Mr..png")
+        )
+        assertNull(Romm.safeResourcePath(""))
+        assertNull(Romm.safeResourcePath("   "))
+        assertNull(Romm.safeResourcePath("/"))
+        assertNull(Romm.safeResourcePath("///evil.example/x.png"))
+        assertNull(Romm.safeResourcePath("//evil.example/x.png"))
+        assertNull(Romm.safeResourcePath("http://evil.example/x.png"))
+        assertNull(Romm.safeResourcePath("https://evil.example/x.png"))
+        assertNull(Romm.safeResourcePath("javascript:alert(1)"))
+        assertNull(Romm.safeResourcePath("roms/../etc/passwd"))
+        assertNull(Romm.safeResourcePath("../roms/405/2447/physical/physical.png"))
+        assertNull(Romm.safeResourcePath("roms/./2447/physical.png"))
+        assertNull(Romm.safeResourcePath("roms/405//2447/physical.png"))
+        assertNull(Romm.safeResourcePath("roms\\405\\2447\\physical.png"))
+        assertNull(Romm.safeResourcePath("roms/405/2447/physical.png\u0000"))
+        assertNull(Romm.safeResourcePath("roms/405/2447/physical.png\n"))
+        assertNull(Romm.safeResourcePath("roms/405/2447/physical.png\r\nX-Test: 1"))
+        assertNull(Romm.safeResourcePath("roms/405/2447/\tphysical.png"))
+        assertNull(Romm.safeResourcePath("roms/405/2447/physical.png\u007f"))
+    }
+
+    @Test
+    fun physicalPathIsExtractedFromRomDetailJson() {
+        assertEquals(
+            "roms/405/2447/physical/physical.png",
+            Romm.physicalPath(JSONObject("""{"gamelist_metadata":{"physical_path":"roms/405/2447/physical/physical.png"}}"""))
+        )
+        assertEquals(
+            "roms/405/2447/physical/disc.webp?ts=2026-12-23%2008:00:00",
+            Romm.physicalPath(JSONObject("""{"gamelist_metadata":{"physical_path":"/roms/405/2447/physical/disc.webp?ts=2026-12-23 08:00:00"}}"""))
+        )
+        assertNull(Romm.physicalPath(JSONObject("""{"gamelist_metadata":{"physical_path":null}}""")))
+        assertNull(Romm.physicalPath(JSONObject("""{"gamelist_metadata":{}}""")))
+        assertNull(Romm.physicalPath(JSONObject("""{"gamelist_metadata":null}""")))
+        assertNull(Romm.physicalPath(JSONObject("""{}""")))
+        assertNull(Romm.physicalPath(JSONObject("""{"gamelist_metadata":{"physical_path":"https://evil.example/disc.png"}}""")))
+        assertNull(Romm.physicalPath(JSONObject("""{"gamelist_metadata":{"physical_path":"roms/../secret.png"}}""")))
+    }
+
+    @Test
+    fun cachedLibraryRoundTripsPlatformIdAndReadsLegacyTenElementRows() {
+        val original = listOf(
+            Romm.Game(2447L, Systems.PSX, "psx", "Crash.chd", "Crash", 123456L, "", "USA", "Rev 1", false, 405),
+            Romm.Game(99L, Systems.GBA, "gba", "Tetris.gba", "Tetris", 4096L, "ABCD1234", "World", "", false, 7),
+        )
+        val encoded = Romm.encodeLibrary("http://example.invalid", "player", original, setOf(2447L))
+        val (decoded, favorites) = Romm.decodeLibrary(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals(405, decoded[0].platformId)
+        assertEquals(2447L, decoded[0].id)
+        assertEquals(Systems.PSX, decoded[0].platform)
+        assertEquals(7, decoded[1].platformId)
+        assertEquals(setOf(2447L), favorites)
+
+        // Legacy 10-element cache row (no platformId at index 10) defaults to 0.
+        val legacyRow = JSONArray()
+            .put(500L).put(Systems.PSX).put("psx").put("Legacy.chd")
+            .put("Legacy").put(65536L).put("").put("Europe").put("").put(false)
+        assertEquals(10, legacyRow.length())
+        val legacyJson = JSONObject()
+            .put("server", "http://example.invalid")
+            .put("user", "player")
+            .put("games", JSONArray().put(legacyRow))
+        val (legacyGames, legacyFavorites) = Romm.decodeLibrary(legacyJson)
+        assertEquals(1, legacyGames.size)
+        assertEquals(500L, legacyGames[0].id)
+        assertEquals(0, legacyGames[0].platformId)
+        assertNull(legacyFavorites)
     }
 }

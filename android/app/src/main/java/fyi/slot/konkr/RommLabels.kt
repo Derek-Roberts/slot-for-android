@@ -8,6 +8,7 @@ import fyi.slot.konkr.Romm.SignedOut
 import java.io.File
 import java.net.URLEncoder
 import java.util.Locale
+import org.json.JSONObject
 
 /* The server's games' labels and Game Boy headers, fetched once and kept in the cache. */
 
@@ -26,10 +27,11 @@ internal fun Romm.refreshLabels(context: Context) {
     labelMisses.clear()
 }
 
-/** The game's label, from slot. for Android's own art set: by CRC, then
- *  by name as the carousel matches a name (ArtNames). A network
- *  error is tried again twice; a game neither holds isn't asked again
- *  until the page opens again. */
+/** The game's label, from slot. for Android's own art set first (by CRC,
+ *  then by name as the carousel matches a name via ArtNames), falling back
+ *  to RomM 5.x physical media disc art served under /assets/romm/resources/.
+ *  A network error is tried again twice for the art set; a game neither
+ *  holds isn't asked again until the page opens again. */
 internal fun Romm.fetchLabel(context: Context, game: Game): Boolean {
     val out = labelFile(context, game)
     if (out.isFile && out.length() > 8) return true
@@ -49,8 +51,16 @@ internal fun Romm.fetchLabel(context: Context, game: Game): Boolean {
         }
         if (!failed) break
     }
+    var rommMiss = false
     if (png == null) {
-        if (!failed && SlotArtSet.known(context, game.platform)) labelMisses.add(out.path)
+        when (val physical = fetchPhysicalArt(context, game)) {
+            is PhysicalArt.Found -> png = physical.png
+            PhysicalArt.Missing -> rommMiss = true
+            PhysicalArt.Failed -> failed = true
+        }
+    }
+    if (png == null) {
+        if (!failed && (rommMiss || SlotArtSet.known(context, game.platform))) labelMisses.add(out.path)
         return false
     }
     val atomic = AtomicFile(out)
@@ -62,6 +72,65 @@ internal fun Romm.fetchLabel(context: Context, game: Game): Boolean {
     } catch (error: Exception) {
         atomic.failWrite(stream)
         false
+    }
+}
+
+private sealed interface PhysicalArt {
+    class Found(val png: ByteArray) : PhysicalArt
+    data object Missing : PhysicalArt
+    data object Failed : PhysicalArt
+}
+
+/** Extracts and validates `gamelist_metadata.physical_path` from a
+ *  `/api/roms/<id>` JSON payload. Returns null when absent, null, or unsafe. */
+internal fun Romm.physicalPath(json: JSONObject): String? {
+    val meta = json.optJSONObject("gamelist_metadata") ?: return null
+    if (meta.isNull("physical_path")) return null
+    return safeResourcePath(meta.optString("physical_path", ""))
+}
+
+/** Fetches physical media disc art directly from RomM 5.x (since
+ *  `/api/roms?with_media=true` returns `media: null`). Falls back to
+ *  `/api/roms/<id>` only when the canonical `physical.png` path returns 404
+ *  or `platformId` is unavailable. */
+private fun Romm.fetchPhysicalArt(context: Context, game: Game): PhysicalArt {
+    if (account(context) == null) return PhysicalArt.Failed
+    val rom = HomeCartLabels.Rom("", game.platform, game.title, game.file, game.size, -1, "", "")
+    // Synthetic support-texture media skips support-2D box cropping and scales to LABEL_MAX.
+    val media = HomeCartLabels.Media("support-texture", "", "")
+    fun decode(body: ByteArray): PhysicalArt =
+        HomeCartLabels.labelPng(body, media, rom)?.let { PhysicalArt.Found(it) } ?: PhysicalArt.Missing
+    return try {
+        if (game.platformId > 0) {
+            val direct = authorizedRaw(
+                context,
+                "/assets/romm/resources/roms/${game.platformId}/${game.id}/physical/physical.png",
+                HomeCartLabels.MAX_IMAGE,
+            )
+            when (direct.code) {
+                200 -> return if (direct.body.isNotEmpty()) decode(direct.body) else PhysicalArt.Missing
+                404 -> {}
+                else -> return PhysicalArt.Failed
+            }
+        }
+        val detail = authorized(context, "/api/roms/${game.id}")
+        when (detail.code) {
+            200 -> {}
+            404 -> return PhysicalArt.Missing
+            else -> return PhysicalArt.Failed
+        }
+        val path = detail.json()?.let { physicalPath(it) } ?: return PhysicalArt.Missing
+        val asset = authorizedRaw(context, "/assets/romm/resources/$path", HomeCartLabels.MAX_IMAGE)
+        when (asset.code) {
+            200 -> if (asset.body.isNotEmpty()) decode(asset.body) else PhysicalArt.Missing
+            404 -> PhysicalArt.Missing
+            else -> PhysicalArt.Failed
+        }
+    } catch (_: SignedOut) {
+        PhysicalArt.Failed
+    } catch (error: Exception) {
+        SlotLog.w(TAG, "Physical media lookup failed for game ${game.id} (${error.javaClass.simpleName})")
+        PhysicalArt.Failed
     }
 }
 

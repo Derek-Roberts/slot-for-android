@@ -53,7 +53,7 @@ internal fun Romm.games(context: Context, system: Console, counted: (Int) -> Uni
                 if (system.arcade && !isNeoGeoSet(game.file) { NeoGeoSets.isSet(context, it) }) continue
                 val title = NeoGeoSets.title(context, game.file).ifEmpty { game.title }
                 games += Game(game.id, game.platform, game.slug, game.file, title, game.size, game.crc,
-                    game.regions, game.revision, game.multi)
+                    game.regions, game.revision, game.multi, game.platformId)
             }
         } else games += read
         read.clear()
@@ -154,20 +154,41 @@ internal fun Romm.readGame(reader: JsonReader, system: Console): Game? {
         ?: fileCrcs.singleOrNull()?.takeIf { fileCount == 1 && it.length == 8 }
     return Game(id, system.platform, system.slug, file, title.trim(), size,
         crcHash?.uppercase(Locale.ROOT).orEmpty(), regions.joinToString(", "),
-        revision.takeIf { it != "null" }.orEmpty().trim(), multi || fileCount > 1)
+        revision.takeIf { it != "null" }.orEmpty().trim(), multi || fileCount > 1,
+        system.id)
 }
 
 internal fun Romm.libraryFile(context: Context) = File(context.cacheDir, "romm-library.json")
 
+internal fun Romm.encodeLibrary(server: String, user: String, games: List<Game>,
+                                favorites: Set<Long>?): JSONObject {
+    val list = JSONArray()
+    for (g in games) list.put(JSONArray().put(g.id).put(g.platform).put(g.slug).put(g.file)
+        .put(g.title).put(g.size).put(g.crc).put(g.regions).put(g.revision).put(g.multi)
+        .put(g.platformId))
+    val json = JSONObject().put("server", server).put("user", user).put("games", list)
+    if (favorites != null) json.put("favorites", JSONArray(favorites.toList()))
+    return json
+}
+
+internal fun Romm.decodeLibrary(json: JSONObject): Pair<List<Game>, Set<Long>?> {
+    val list = json.getJSONArray("games")
+    val games = (0 until list.length()).map { i ->
+        val g = list.getJSONArray(i)
+        Game(g.getLong(0), g.getString(1), g.getString(2), g.getString(3), g.getString(4),
+            g.getLong(5), g.getString(6), g.optString(7), g.optString(8), g.optBoolean(9, false),
+            g.optInt(10, 0))
+    }
+    val favorites = json.optJSONArray("favorites")?.let { a ->
+        (0 until a.length()).mapTo(HashSet()) { a.getLong(it) }
+    }
+    return games to favorites
+}
+
 /** Kept for this account only (its server and user). */
 internal fun Romm.storeLibrary(context: Context, games: List<Game>, favorites: Set<Long>?) {
     val account = account(context) ?: return
-    val list = JSONArray()
-    for (g in games) list.put(JSONArray().put(g.id).put(g.platform).put(g.slug).put(g.file)
-        .put(g.title).put(g.size).put(g.crc).put(g.regions).put(g.revision).put(g.multi))
-    val json = JSONObject().put("server", account.server).put("user", account.user)
-        .put("games", list)
-    if (favorites != null) json.put("favorites", JSONArray(favorites.toList()))
+    val json = encodeLibrary(account.server, account.user, games, favorites)
     val atomic = AtomicFile(libraryFile(context))
     val out = atomic.startWrite()
     try {
@@ -186,18 +207,7 @@ internal fun Romm.cachedLibrary(context: Context): Pair<List<Game>, Set<Long>?>?
     if (account == null || !f.isFile || f.length() > MAX_JSON) null else {
         val json = JSONObject(f.readText(Charsets.UTF_8))
         if (json.optString("server") != account.server || json.optString("user") != account.user) null
-        else {
-            val list = json.getJSONArray("games")
-            val games = (0 until list.length()).map { i ->
-                val g = list.getJSONArray(i)
-                Game(g.getLong(0), g.getString(1), g.getString(2), g.getString(3), g.getString(4),
-                    g.getLong(5), g.getString(6), g.optString(7), g.optString(8), g.optBoolean(9, false))
-            }
-            val favorites = json.optJSONArray("favorites")?.let { a ->
-                (0 until a.length()).mapTo(HashSet()) { a.getLong(it) }
-            }
-            games to favorites
-        }
+        else decodeLibrary(json)
     }
 } catch (error: Exception) {
     SlotLog.w(TAG, "RomM library kept unreadable", error)

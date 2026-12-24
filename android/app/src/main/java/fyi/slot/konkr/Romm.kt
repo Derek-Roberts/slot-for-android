@@ -64,7 +64,7 @@ internal object Romm {
     class Game(val id: Long, val platform: String, val slug: String, val file: String,
                val title: String, val size: Long, val crc: String,
                val regions: String = "", val revision: String = "",
-               val multi: Boolean = false)
+               val multi: Boolean = false, val platformId: Int = 0)
 
     /** RomM's platform slugs (IGDB's) for the six systems slot. plays. */
     internal fun platformOf(slug: String): String? = Systems.platformForRommSlug(slug)
@@ -93,6 +93,28 @@ internal object Romm {
         // as one (Beetle PCE), whatever its file's extension.
         "supergrafx" -> listOf("supergrafx")
         else -> (Systems.row(platform) ?: Systems.row(Systems.MD))!!.folders
+    }
+
+    /** Validates and normalizes a RomM relative resource path (e.g.
+     *  `roms/405/2447/physical/physical.png`): strips leading `/`, rejects
+     *  absolute URLs, `//`, `..`, NUL, and control characters, and encodes
+     *  spaces as `%20` (RomM `?ts=` params can contain literal spaces). */
+    internal fun safeResourcePath(raw: String): String? {
+        if (raw.any { it == '\u0000' || it.code < 0x20 || it.code == 0x7f }) return null
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.contains("://") || trimmed.startsWith("//")) return null
+        val hasQuery = trimmed.contains('?')
+        val pathPart = trimmed.substringBefore('?')
+        val queryPart = trimmed.substringAfter('?', "")
+        if (pathPart.contains('\\') || pathPart.contains("//")) return null
+        val stripped = pathPart.trimStart('/')
+        if (stripped.isEmpty()) return null
+        val segments = stripped.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
+        if (segments.first().contains(':')) return null
+        val normalized = stripped.replace(" ", "%20")
+        return if (hasQuery) normalized + "?" + queryPart.replace(" ", "%20") else normalized
     }
 
     /** "192.168.1.20:8080" → http://192.168.1.20:8080, "romm.example.com" →
