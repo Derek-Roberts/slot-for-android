@@ -157,7 +157,7 @@ fn psx_disc_has_hollow_spindle_hole_and_circular_outline_bare_and_labelled() {
             for finish in [ShellFinish::Solid, ShellFinish::Clear] {
                 let c = cart(HomeMould::Psx, [24, 24, 28], finish);
                 assert_eq!(slot_ui::cart_box_for(&c), (312, 312));
-                assert_eq!(slot_ui::label_rect(&c), (14, 14, 284, 284));
+                assert_eq!(slot_ui::label_rect(&c), (2, 2, 308, 308));
 
                 let (lw, lh) = slot_ui::label_size(&c);
                 let (tw, th) = (density::px(lw), density::px(lh));
@@ -181,9 +181,9 @@ fn psx_disc_has_hollow_spindle_hole_and_circular_outline_bare_and_labelled() {
                 let ring = pixel(&labelled, 156, 70);
                 assert_eq!(ring, &[240, 80, 140, 255], "{finish:?} @{scale}: printable ring must show opaque label");
 
-                // Inner polycarbonate clamping ring stays free of label ink and matches bare.
-                let clamp_bare = pixel(&bare, 156, 124);
-                let clamp_lab = pixel(&labelled, 156, 124);
+                // Inner polycarbonate clamping ring (r=26 in 22..29) stays free of label ink and matches bare.
+                let clamp_bare = pixel(&bare, 156, 130);
+                let clamp_lab = pixel(&labelled, 156, 130);
                 assert_eq!(clamp_lab, clamp_bare, "{finish:?} @{scale}: clamping ring must not be covered by label");
                 assert!(clamp_lab[3] > 0 && clamp_lab[3] < 255, "{finish:?} @{scale}: clamping ring stays translucent: {clamp_lab:?}");
             }
