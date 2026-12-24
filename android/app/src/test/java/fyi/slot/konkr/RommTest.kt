@@ -394,4 +394,28 @@ class RommTest {
         assertEquals(0, legacyGames[0].platformId)
         assertNull(legacyFavorites)
     }
+
+    @Test
+    fun cachedPsxRommGamesMatchDownloadedRomsByNormalizedStem() {
+        val cached = listOf(
+            Romm.Game(2580L, Systems.PSX, "psx", "Silent Hill.chd", "Silent Hill", 306554022L, "CC0DE90C", "", "", false, 405),
+            Romm.Game(2555L, Systems.PSX, "psx", "Oddworld - Abe's Exoddus", "Oddworld - Abe's Exoddus", 0L, "23EFC16F", "", "", true, 405),
+            Romm.Game(2469L, Systems.PSX, "psx", "Crash Bandicoot.chd", "Crash Bandicoot", 464272975L, "209359D3", "", "", false, 405),
+            Romm.Game(2467L, Systems.PSX, "psx", "Crash Bandicoot 2 - Cortex Strikes Back.chd", "Crash Bandicoot 2 - Cortex Strikes Back", 98488746L, "72C12F93", "", "", false, 405),
+            Romm.Game(2450L, Systems.PSX, "psx", "Game: Subtitle.chd", "Game: Subtitle", 10L, "11111111", "", "", false, 405),
+            Romm.Game(2451L, Systems.PSX, "psx", "Game: Subtitle.chd", "Game: Subtitle", 10L, "22222222", "", "", false, 405),
+            Romm.Game(12L, Systems.GBA, "gba", "Silent Hill.gba", "Silent Hill", 10L, "AAAAAAAA", "", "", false, 7),
+        )
+        assertEquals(2580L, Romm.matchingCachedGame(Systems.PSX, "Silent Hill.chd", "Silent Hill", cached)?.id)
+        assertEquals(2555L, Romm.matchingCachedGame(Systems.PSX, "Oddworld - Abe's Exoddus.m3u", "Oddworld - Abe's Exoddus", cached)?.id)
+        assertEquals(2469L, Romm.matchingCachedGame(Systems.PSX, "Crash Bandicoot.chd", "Crash Bandicoot", cached)?.id)
+        assertNull(Romm.matchingCachedGame(Systems.PSX, "Crash Bandicoot 3.chd", "Crash Bandicoot 3", cached))
+        // Android-sanitized colon matches server name, and accept skips entries without a cached label.
+        assertEquals(
+            2451L,
+            Romm.matchingCachedGame(Systems.PSX, "Game_ Subtitle.chd", "Game_ Subtitle", cached) { it.crc == "22222222" }?.id
+        )
+        // Platform must match.
+        assertNull(Romm.matchingCachedGame(Systems.NES, "Silent Hill.nes", "Silent Hill", cached))
+    }
 }

@@ -157,6 +157,26 @@ internal fun Romm.ownLabel(context: Context, game: Game, crcs: List<String>): By
 internal fun Romm.crcsByName(context: Context, game: Game): List<String> =
     listOfNotNull(ArtNames.crcFor(context, game.platform, game.title))
 
+/** Matches an indexed shelf game to a cached RomM game of the same platform
+ *  by normalized filename stem (or title when `filename` lacks a stem).
+ *  [accept] lets callers skip matches that do not have a cached label file. */
+internal fun Romm.matchingCachedGame(
+    platform: String,
+    filename: String,
+    title: String,
+    cachedGames: List<Game>,
+    accept: (Game) -> Boolean = { true },
+): Game? {
+    val stem = filename.substringBeforeLast('.').ifBlank { title }
+    if (stem.isBlank()) return null
+    return cachedGames.firstOrNull { game ->
+        game.platform == platform &&
+            (sameName(game.file.substringBeforeLast('.'), stem) ||
+                (game.title.isNotBlank() && sameName(game.title, stem))) &&
+            accept(game)
+    }
+}
+
 // ---------------------------------------------------------------------
 // Headers
 
