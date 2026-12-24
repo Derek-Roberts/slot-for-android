@@ -112,6 +112,9 @@ impl RetroCore for Tracked {
     fn set_port2(&mut self, input: ButtonMask) {
         self.core.set_port2(input);
     }
+    fn set_sticks(&mut self, port: usize, sticks: slot_retro::Sticks) {
+        self.core.set_sticks(port, sticks);
+    }
     fn set_pointer(&mut self, x: i16, y: i16, pressed: bool) {
         self.core.set_pointer(x, y, pressed);
     }

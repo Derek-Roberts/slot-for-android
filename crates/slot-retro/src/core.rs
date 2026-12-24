@@ -47,6 +47,10 @@ impl ButtonMask {
     }
 }
 
+/// One port's analog sticks as libretro reads them: left x, left y, right x,
+/// right y, each `-0x8000..=0x7fff` with left and up negative.
+pub type Sticks = [i16; 4];
+
 #[derive(Copy, Clone, Debug)]
 pub struct AvInfo {
     pub fps: f64,
@@ -133,6 +137,8 @@ pub trait RetroCore: Send {
     /// A second local player's buttons, used by every following solo frame
     /// (real or speculative) until changed. Cores with one player ignore it.
     fn set_port2(&mut self, _input: ButtonMask) {}
+    /// Analog stick positions for `port` (left x/y, right x/y).
+    fn set_sticks(&mut self, _port: usize, _sticks: Sticks) {}
     /// The finger on the picture for a core that reads a touchscreen
     /// (libretro's pointer): -0x7fff to 0x7fff across, and down or not.
     fn set_pointer(&mut self, _x: i16, _y: i16, _pressed: bool) {}

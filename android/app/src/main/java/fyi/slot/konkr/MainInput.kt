@@ -141,6 +141,34 @@ internal fun MainActivity.pollAnalogTriggers(event: MotionEvent, device: InputDe
     sample(-1)
 }
 
+/** Read normalized analog thumbstick axes (left X/Y, right Z/RZ or RX/RY) from
+ *  joystick MotionEvents and send changes to the native engine. */
+internal fun MainActivity.pollAnalogSticks(event: MotionEvent, device: InputDevice) {
+    fun hasAxis(axis: Int): Boolean =
+        device.getMotionRange(axis, event.source) != null || device.getMotionRange(axis) != null
+    fun readAxis(axis: Int): Float = if (hasAxis(axis)) event.getAxisValue(axis) else 0f
+
+    val hasLeft = hasAxis(MotionEvent.AXIS_X) && hasAxis(MotionEvent.AXIS_Y)
+    val hasRightZRz = hasAxis(MotionEvent.AXIS_Z) && hasAxis(MotionEvent.AXIS_RZ)
+    val hasRightRxRy = hasAxis(MotionEvent.AXIS_RX) && hasAxis(MotionEvent.AXIS_RY)
+    if (!hasLeft && !hasRightZRz && !hasRightRxRy) return
+
+    val lx = if (hasLeft) readAxis(MotionEvent.AXIS_X) else 0f
+    val ly = if (hasLeft) readAxis(MotionEvent.AXIS_Y) else 0f
+    // Android Gamepad standard maps the right stick to AXIS_Z/AXIS_RZ; fall
+    // back to AXIS_RX/AXIS_RY for controllers that report it there.
+    val (rx, ry) = when {
+        hasRightZRz -> readAxis(MotionEvent.AXIS_Z) to readAxis(MotionEvent.AXIS_RZ)
+        hasRightRxRy -> readAxis(MotionEvent.AXIS_RX) to readAxis(MotionEvent.AXIS_RY)
+        else -> 0f to 0f
+    }
+    val prev = lastSticks.getOrPut(event.deviceId) { FloatArray(4) }
+    if (prev[0] == lx && prev[1] == ly && prev[2] == rx && prev[3] == ry) return
+    prev[0] = lx; prev[1] = ly; prev[2] = rx; prev[3] = ry
+    if (event.deviceId !in knownControllers && isController(device)) pushControllers()
+    nativePadSticks(event.deviceId, lx, ly, rx, ry)
+}
+
 /** A D-pad key Android made from a controller's left stick. */
 internal fun MainActivity.fromStick(event: KeyEvent): Boolean =
     (event.flags and KeyEvent.FLAG_FALLBACK) != 0 &&

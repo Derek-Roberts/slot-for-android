@@ -97,6 +97,8 @@ enum Input {
     Touch(u8, f32, f32, i64),
     /// A key of one of Android's input devices (Settings > Controls).
     PadKey { device: i32, code: i32, pressed: bool, stick: bool },
+    /// Normalized analog thumbstick axes from an Android input device.
+    PadSticks { device: i32, lx: f32, ly: f32, rx: f32, ry: f32 },
     /// Every controller connected now.
     Controllers(Vec<crate::controls::Device>),
     // Predefined shelf UI states from Android: no untrusted or long text on GL.
@@ -2026,6 +2028,7 @@ struct Engine {
     pad_devices: Vec<crate::controls::Device>,
     pad_held: crate::controls::Held,
     buttons2: u16,
+    sticks: [slot_retro::Sticks; 2],
     unseen2: u16,
     held_releases2: u16,
     controls_listen: Option<crate::controls::Listen>,
@@ -2676,6 +2679,8 @@ impl Engine {
             }
             Input::PadKey { device, code, pressed, stick } =>
                 self.pad_key(device, code, pressed, stick),
+            Input::PadSticks { device, lx, ly, rx, ry } =>
+                self.pad_sticks(device, lx, ly, rx, ry),
             Input::Controllers(devices) => self.controllers_changed(devices),
             Input::Touch(action, x, y, ms) => {
                 if !self.collection_picker_touch(action,x,y) && !self.collection_edit_touch(action,x,y,ms) {self.touch(action,x,y,ms);}
@@ -3355,6 +3360,9 @@ impl Engine {
                     // the remote frame has not arrived. NEVER invent a solo
                     // frame or perform speculative Run-Ahead on a held link.
                     session.set_port2(self.buttons2);
+                    let menu_open = !matches!(self.overlay, ShelfOverlay::None);
+                    session.set_sticks(0, if menu_open { [0; 4] } else { self.sticks[0] });
+                    session.set_sticks(1, if menu_open { [0; 4] } else { self.sticks[1] });
                     let advanced = session.advance(self.buttons, live.turbo,
                         live.rewind && !session.linked());
                     let timing = session.last_step_timings();

@@ -60,6 +60,16 @@ impl GameSession {
         self.port2 = if self.second_player { buttons } else { 0 };
     }
 
+    /// Analog thumbstick axes for `port` (left x/y, right x/y). Ignored on
+    /// port 2 when the game does not take a second local player.
+    pub fn set_sticks(&mut self, port: usize, sticks: slot_retro::Sticks) {
+        if port == 1 && (!self.second_player || self.in_multiplayer()) {
+            self.core.set_sticks(1, [0; 4]);
+            return;
+        }
+        self.core.set_sticks(port, sticks);
+    }
+
     /// Both ports' Controls, resolved by the runtime for this game.
     pub fn set_layouts(&mut self, layouts: [crate::controls::Resolved; 2]) {
         self.layouts = layouts.map(Some);

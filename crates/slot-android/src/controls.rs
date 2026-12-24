@@ -2190,4 +2190,58 @@ mod tests {
         assert_eq!(held.release(7, 22), Some(right));
         assert!(!held.has_sink(right));
     }
+
+    #[test]
+    fn radial_stick_deadzone_filters_drift_and_rescales_smoothly() {
+        assert_eq!(stick_deadzone(0.0, 0.0), (0.0, 0.0));
+        assert_eq!(stick_deadzone(0.04, -0.04), (0.0, 0.0));
+        assert_eq!(stick_deadzone(f32::NAN, 0.5), (0.0, 0.0));
+        assert_eq!(stick_deadzone(0.5, f32::INFINITY), (0.0, 0.0));
+
+        // Just past the deadzone starts smoothly near zero instead of jumping.
+        let (x, _) = stick_deadzone(STICK_DEADZONE + 0.001, 0.0);
+        assert!(x > 0.0 && x < 0.01, "expected smooth start, got {x}");
+
+        // Full deflection stays full scale; diagonal beyond unit circle clamps to radius 1.
+        assert_eq!(stick_deadzone(1.0, 0.0), (1.0, 0.0));
+        let (dx, dy) = stick_deadzone(1.0, 1.0);
+        assert!((dx.hypot(dy) - 1.0).abs() < 1e-4, "expected unit magnitude, got {}", dx.hypot(dy));
+
+        let sticks = scale_sticks(-1.0, 0.0, 0.0, 1.0);
+        assert_eq!(sticks[0], -i16::MAX);
+        assert_eq!(sticks[1], 0);
+        assert_eq!(sticks[2], 0);
+        assert_eq!(sticks[3], i16::MAX);
+        let angled = scale_sticks(-0.5, 0.5, 0.03, -0.03);
+        assert!(angled[0] < -10_000 && angled[1] > 10_000);
+        assert_eq!(angled[2], 0);
+        assert_eq!(angled[3], 0);
+    }
+}
+
+/// Radial deadzone shared across analog thumbsticks (about 7% throw, matching
+/// cloudwithax/unslot's `input/stick.rs`).
+pub const STICK_DEADZONE: f32 = 0.07;
+
+/// Applies a rescaled radial deadzone to a normalized `(x, y)` stick vector so
+/// resting drift reads as zero and motion past the threshold ramps smoothly
+/// from `0.0` to `1.0` without jumping. Non-finite inputs return `(0.0, 0.0)`.
+pub fn stick_deadzone(x: f32, y: f32) -> (f32, f32) {
+    if !x.is_finite() || !y.is_finite() {
+        return (0.0, 0.0);
+    }
+    let m = x.hypot(y);
+    if m <= STICK_DEADZONE {
+        return (0.0, 0.0);
+    }
+    let k = ((m - STICK_DEADZONE) / (1.0 - STICK_DEADZONE)).min(1.0) / m;
+    (x * k, y * k)
+}
+
+/// Converts normalized Android stick axes `(lx, ly, rx, ry)` into libretro
+/// `Sticks` (`-32767..=32767`, left and up negative) with radial deadzone.
+pub fn scale_sticks(lx: f32, ly: f32, rx: f32, ry: f32) -> slot_retro::Sticks {
+    let (lx, ly) = stick_deadzone(lx, ly);
+    let (rx, ry) = stick_deadzone(rx, ry);
+    [lx, ly, rx, ry].map(|v| (v * f32::from(i16::MAX)).round() as i16)
 }

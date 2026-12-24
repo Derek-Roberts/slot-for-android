@@ -146,6 +146,8 @@ open class MainActivity : Activity() {
     external fun nativeExternalBegin()
     /** A key of a controller: Settings > Controls picks its port and button. */
     external fun nativePadKey(device: Int, code: Int, pressed: Boolean, stick: Boolean)
+    /** Normalized analog thumbstick axes (-1..1, left/up negative). */
+    external fun nativePadSticks(device: Int, lx: Float, ly: Float, rx: Float, ry: Float)
     /** Every controller connected now, as [{"id","name","fp"}]. */
     external fun nativeControllers(json: String)
     external fun nativeResetInput()
@@ -543,12 +545,17 @@ open class MainActivity : Activity() {
     internal val hats = HashMap<Int, IntArray>()
     // Per-device fusion of analog L2/R2 trigger axes with digital L2/R2 keys.
     internal val analogTriggers = AnalogTriggers()
+    // Last normalized analog stick axes [lx, ly, rx, ry] sent per device.
+    internal val lastSticks = HashMap<Int, FloatArray>()
     // Controllers last sent to slot. (nativeControllers), by device id.
     internal val knownControllers = HashSet<Int>()
     internal val controllerListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = pushControllers()
         override fun onInputDeviceRemoved(deviceId: Int) {
             analogTriggers.removeDevice(deviceId)
+            if (lastSticks.remove(deviceId) != null) {
+                nativePadSticks(deviceId, 0f, 0f, 0f, 0f)
+            }
             pushControllers()
         }
         override fun onInputDeviceChanged(deviceId: Int) = pushControllers()
@@ -1500,6 +1507,7 @@ open class MainActivity : Activity() {
             device == null
         ) return super.onGenericMotionEvent(event)
         pollAnalogTriggers(event, device)
+        pollAnalogSticks(event, device)
         if (device.getMotionRange(MotionEvent.AXIS_HAT_X) == null) {
             return super.onGenericMotionEvent(event)
         }
@@ -1859,6 +1867,7 @@ open class MainActivity : Activity() {
         // The final SRAM write above can enqueue a RetroArch/Sync export.
         drainPendingSaveFlush()
         analogTriggers.reset()
+        lastSticks.clear()
         nativeResetInput()
     }
 
