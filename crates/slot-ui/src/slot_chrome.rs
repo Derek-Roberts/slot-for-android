@@ -220,6 +220,17 @@ impl SlotChrome<'_> {
         closer: Option<SlotCloser>, ejecting: bool,
         shadow: Option<crate::cartridge_shadow::CastShadow>,
     ) {
+        self.draw_with_cast_shadow_turned(out, behind, transparent_front, closer, ejecting, shadow, 0.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with_cast_shadow_turned(
+        &self, out: &mut Vec<Draw>,
+        behind: [Option<TexId>; 2], transparent_front: Option<TexId>,
+        closer: Option<SlotCloser>, ejecting: bool,
+        shadow: Option<crate::cartridge_shadow::CastShadow>,
+        turn: f32,
+    ) {
         let seat = self.seat.clamp(0.0, 1.0);
         let dim = self.dim.clamp(0.0, 1.0);
         if dim > 0.0 {
@@ -271,18 +282,16 @@ impl SlotChrome<'_> {
             let alpha = cart_alpha * (1.0 - ease(k));
             if alpha > 0.0 { out.push(shadow.draw(x, y, cw, ch, alpha)); }
         }
+        let layer = |tex| if turn != 0.0 {
+            Draw::Turned { x, y, w: cw, h: ch, tex, alpha: cart_alpha, turn }
+        } else {
+            Draw::Tex { x, y, w: cw, h: ch, tex, alpha: cart_alpha }
+        };
         for tex in behind.into_iter().flatten() {
-            out.push(Draw::Tex { x, y, w: cw, h: ch, tex, alpha: cart_alpha });
+            out.push(layer(tex));
         }
         out.push(match transparent_front.or(self.face) {
-            Some(tex) => Draw::Tex {
-                x,
-                y,
-                w: cw,
-                h: ch,
-                tex,
-                alpha: cart_alpha,
-            },
+            Some(tex) => layer(tex),
             None => {
                 let c = label_colour(&label_text(self.cart));
                 Draw::Rect {

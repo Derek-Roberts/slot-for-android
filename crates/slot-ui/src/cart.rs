@@ -1272,23 +1272,52 @@ fn generated_label(s: &Spec, title: &str) -> Vec<u8> {
     }
 
     if let Some(font) = text::label_font() {
+        let is_psx = s.body == Body::Home(HomeMould::Psx);
+        // A disc has its spindle hole where a label's title would sit, so its
+        // fallback title goes in the upper print band above the hub, shrinking
+        // until every glyph stays inside the annular print ring (inspired by
+        // cloudwithax/unslot's `off_print` check).
+        let (top, band_h) = if is_psx {
+            ((lh as f32 * 0.07) as u32, (lh as f32 * 0.27) as u32)
+        } else {
+            (0, lh)
+        };
         let (max_px, max_h) = match s.mould {
-            Mould::Gba => (lh as f32 / (MAX_LINES as f32 * 1.36), f32::INFINITY),
+            Mould::Gba => (band_h as f32 / (MAX_LINES as f32 * 1.36), f32::INFINITY),
             Mould::Notched | Mould::Rounded | Mould::Home(_) => {
-                let room = (lh - 2 * PAD) as f32;
+                let room = (band_h - 2 * PAD) as f32;
                 (room / MAX_LINES as f32, room)
             }
         };
-        let layout = text::fit_box(
-            font,
-            title,
-            (lw - 2 * PAD) as f32,
-            max_h,
-            MAX_LINES,
-            max_px,
-            MIN_PX,
-        );
-        text::draw_centred(&mut rgba, tw, th, &density::scaled(&layout), ink(bg));
+        let mut max_w = (lw - 2 * PAD) as f32;
+        let layout = loop {
+            let layout = text::fit_box(font, title, max_w, max_h, MAX_LINES, max_px, MIN_PX);
+            if is_psx && max_w > lw as f32 / 4.0 {
+                let inked = text::coverage(lw, band_h, &layout);
+                let off_print = (0..band_h).any(|y| {
+                    (0..lw).any(|x| {
+                        inked[(y * lw + x) as usize] > 0
+                            && label_frame(
+                                HomeMould::Psx,
+                                x as f32,
+                                (y + top) as f32,
+                                lw as f32,
+                                lh as f32,
+                            ) > 0.5
+                    })
+                });
+                if off_print {
+                    max_w *= 0.9;
+                    continue;
+                }
+            }
+            break layout;
+        };
+        let band_top = px(top);
+        let band_th = px(band_h).min(th.saturating_sub(band_top));
+        let start = (band_top * tw * 4) as usize;
+        let end = start + (band_th * tw * 4) as usize;
+        text::draw_centred(&mut rgba[start..end], tw, band_th, &density::scaled(&layout), ink(bg));
     }
     rgba
 }
@@ -1453,5 +1482,37 @@ mod real_label_tests {
         assert_eq!(mini(137.0, 140.0), 0.0);
         // Other moulds' labels stay whole.
         assert_eq!(label_frame(HomeMould::Lynx, 0.0, 0.0, 302.0, 211.0), 0.0);
+    }
+
+    #[test]
+    fn psx_fallback_label_stays_in_upper_arc_inside_print_ring() {
+        let s = spec(Body::Home(HomeMould::Psx));
+        let (_, _, lw, lh) = s.label;
+        let title = "Super Extra Long PlayStation Championship Edition";
+        let bg = label_colour(title);
+        let rgba = generated_label(&s, title);
+        let (tw, th) = (px(lw), px(lh));
+        let k = density::scale();
+        let mut ink_pixels = 0usize;
+        for y in 0..th {
+            for x in 0..tw {
+                let i = ((y * tw + x) * 4) as usize;
+                let changed = rgba[i] != bg[0] || rgba[i + 1] != bg[1] || rgba[i + 2] != bg[2];
+                if !changed {
+                    continue;
+                }
+                ink_pixels += 1;
+                let (lx, ly) = (x as f32 / k, y as f32 / k);
+                assert!(
+                    ly < lh as f32 * 0.40,
+                    "PSX fallback glyph leaked below upper arc at logical y={ly}"
+                );
+                assert!(
+                    label_frame(HomeMould::Psx, lx, ly, lw as f32, lh as f32) <= 0.5,
+                    "PSX fallback glyph leaked outside annular print ring at ({lx}, {ly})"
+                );
+            }
+        }
+        assert!(ink_pixels > 0, "expected PSX fallback title glyphs to render");
     }
 }

@@ -262,8 +262,11 @@ impl Engine {
                 self.record_recent();
                 return;
             }
+            let is_disc = self.current_cart_platform() == Platform::Psx;
+            let open_at = if is_disc { DISC_LAUNCH_S } else { SEATED_AT };
+            let start_at = if is_disc { DISC_LAUNCH_S } else { INSERT_S };
             let mut core_opened_now = false;
-            if inserted_for >= SEATED_AT && self.a_down_at.is_none()
+            if inserted_for >= open_at && self.a_down_at.is_none()
                 && self.pending_game.is_none()
             {
                 if let Some(local) = self.prepared_rom.take() {
@@ -277,12 +280,12 @@ impl Engine {
             }
             // Re-read wall time after core.load() and save-state import.
             let inserted_for = self.insert_started.map_or(0.0, |t| t.elapsed().as_secs_f32());
-            if inserted_for < INSERT_S && self.pending_game.is_some() && !core_opened_now {
+            if inserted_for < start_at && self.pending_game.is_some() && !core_opened_now {
                 // The frame after the core opened, the cart still seated:
                 // the coming screen is made ready (3.2 perf).
                 self.ready_coming_screen();
             }
-            if inserted_for >= INSERT_S {
+            if inserted_for >= start_at {
                 if let Some(session) = self.pending_game.take() {
                     crate::game::log_launch_timing(&format!(
                         "Start CRT: {}ms since A (upstream target 730ms)",
