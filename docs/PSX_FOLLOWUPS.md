@@ -90,6 +90,17 @@ Reference notes from comparing `feat/psx-support` against `cloudwithax/unslot`
   `crates/slot-achievements/src/psx_hash.rs` (verify license of any pure-Rust
   Zstd crate such as `ruzstd` MIT before adding).
 
+### R7 — Open CD Tray Slot Bar Polish (Not Final)
+- **Status:** The current procedural open PlayStation 1 CD tray artwork
+  (`tools/psx-mould/make.py` and `assets/home/slot_{back,front}_psx{,_dark,_light}.png`)
+  is **not the finalized CD tray** — it is good enough for now and should be
+  improved further in a future pass.
+- **Keep aligned:** Any future tray update must preserve `720×58` (`2160×174`
+  master), `refit_band`'s safe center (`x = 200..520`) with `160 * K`
+  horizontal tiling, and the optical lens anchor (`BAR_LENS_X = 340.0`,
+  `BAR_LENS_Y = 60.0` matching `disc_burn::tray_laser_origin`), as well as the
+  `HomeMould::Psx` open-bay disc z-order in `slot_chrome.rs`.
+
 ## `AGENTS.md` Invariants Reminder
 - Preserve `fyi.slot.konkr`, `Java_fyi_slot_konkr_*`, existing config filenames
   (`slot-konkr-settings.json`, etc.), and the `KONKR` sticker model code.
