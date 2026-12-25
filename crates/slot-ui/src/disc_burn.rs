@@ -1965,6 +1965,19 @@ pub fn oriented_beam_quad(from: [f32; 2], to: [f32; 2], half_width: f32) -> [[f3
     ]
 }
 
+/// Horizontal offset of the PSX optical pickup lens from the slot bar center
+/// (matches `tools/psx-mould/make.py` `BAR_LENS_X = 340.0`).
+pub const TRAY_LENS_OFFSET_X: f32 = -20.0;
+/// Vertical canvas position of the mostly-obscured PSX optical pickup lens
+/// just off the bottom edge of the 480-high canvas (`422 + 60.0 = 482.0`).
+pub const TRAY_LENS_Y: f32 = 482.0;
+
+/// Screen coordinates of the PSX optical pickup laser lens inside the open
+/// top-down CD bay, kept locked to the centered slot band on any canvas width.
+pub fn tray_laser_origin(canvas_w: f32) -> [f32; 2] {
+    [canvas_w * 0.5 + TRAY_LENS_OFFSET_X, TRAY_LENS_Y]
+}
+
 /// Screen placement of the top-right Option 1 gunmetal optical emitter pod.
 /// Returns `(pod_rect, lens_screen_xy)` when `presence > 0`.
 pub fn emitter_placement(stage: Placed, presence: f32) -> (Placed, [f32; 2]) {
@@ -2969,5 +2982,15 @@ mod tests {
             );
         }
         write_png(&dir.join("psx_disc_mid_burn_pcsx.png"), sw, sh, &s3);
+    }
+
+    #[test]
+    fn tray_laser_origin_tracks_open_bay_slightly_left_of_center() {
+        let p32 = tray_laser_origin(720.0);
+        assert_eq!(p32, [340.0, 482.0]);
+        let wide = tray_laser_origin(854.0);
+        assert_eq!(wide, [407.0, 482.0]);
+        assert!(p32[0] < 360.0);
+        assert!(p32[1] >= 480.0);
     }
 }

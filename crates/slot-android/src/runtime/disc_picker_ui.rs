@@ -20,7 +20,6 @@ pub(super) struct DiscPickerTextures {
     core_glow: Option<[slot_gfx::TexId; 2]>,
     burn: Option<slot_gfx::TexId>,
     spin_sheen: Option<slot_gfx::TexId>,
-    emitter_pod: Option<slot_gfx::TexId>,
     radial_glow: Option<slot_gfx::TexId>,
     beam_strip: Option<slot_gfx::TexId>,
     diffraction_star: Option<slot_gfx::TexId>,
@@ -123,10 +122,6 @@ impl Engine {
             }
         }
 
-        if self.disc_textures.emitter_pod.is_none() {
-            let pod = disc_burn::emitter_pod_face();
-            self.disc_textures.emitter_pod = Some(self.gpu.create_face(&pod));
-        }
         if self.disc_textures.radial_glow.is_none() {
             let glow = disc_burn::radial_glow_face(64);
             self.disc_textures.radial_glow = Some(self.gpu.create_texture(64, 64, &glow.rgba));
@@ -474,11 +469,13 @@ impl Engine {
                 }
             }
 
-            // 4. Optical emitter pod & cyan laser beam/spark — STRICTLY HIDDEN until A burn!
+            // 4. Cyan laser beam firing from the mostly-obscured optical pickup
+            // lens inside the open PS1 CD bay (slightly left of center, cropped at bottom edge).
+            // STRICTLY HIDDEN until A confirms a core change!
             let presence = state.picker.emitter_presence();
             let power = state.picker.laser_power();
             if presence > 0.01 {
-                let (pod_rect, lens_xy) = disc_burn::emitter_placement(rect, presence);
+                let lens_xy = disc_burn::tray_laser_origin(out_w() as f32);
                 let is_burning = state.picker.phase == Phase::Burning;
                 let tip_logical = match state.picker.phase {
                     Phase::BurnSpinUp => disc_burn::sample_stroke_tip(
@@ -503,6 +500,18 @@ impl Engine {
                 let pwr = power * flicker;
 
                 if pwr > 0.02 {
+                    // Subtle cyan bounce light inside the lower rim of the open CD bay.
+                    if let Some(glow_tex) = self.disc_textures.radial_glow {
+                        let bay_r = if is_burning { 28.0 } else { 16.0 };
+                        out.push(Draw::Tex {
+                            x: lens_xy[0] - bay_r,
+                            y: lens_xy[1] - bay_r,
+                            w: bay_r * 2.0,
+                            h: bay_r * 2.0,
+                            tex: glow_tex,
+                            alpha: 0.34 * pwr,
+                        });
+                    }
                     // Cyan surface bounce light on the obsidian disc around the burn point.
                     if let Some(glow_tex) = self.disc_textures.radial_glow {
                         let bounce_r = if is_burning { 36.0 } else { 18.0 };
@@ -557,26 +566,16 @@ impl Engine {
                     }
                 }
 
-                // Gunmetal optical emitter pod + powering-up cyan lens.
-                if let Some(pod_tex) = self.disc_textures.emitter_pod {
-                    out.push(Draw::Tex {
-                        x: pod_rect.x,
-                        y: pod_rect.y,
-                        w: pod_rect.w,
-                        h: pod_rect.h,
-                        tex: pod_tex,
-                        alpha: presence,
-                    });
-                }
+                // Tight powering-up cyan lens glow peeking at the bottom edge.
                 if let Some(glow_tex) = self.disc_textures.radial_glow {
-                    let lr = 9.5;
+                    let lr = 7.5;
                     out.push(Draw::Tex {
                         x: lens_xy[0] - lr,
                         y: lens_xy[1] - lr,
                         w: lr * 2.0,
                         h: lr * 2.0,
                         tex: glow_tex,
-                        alpha: (0.35 + 0.65 * power) * presence,
+                        alpha: (0.28 + 0.62 * power) * presence,
                     });
                 }
             }

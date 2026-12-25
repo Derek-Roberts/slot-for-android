@@ -43,11 +43,22 @@ R_STACK = 26.0      # subtle stacking ring ridge inside clamping area
 R_HOLE = 22.0       # hollow center spindle hole radius
 
 # Slot bar logical geometry (720x58, 3x masters = 2160x174).
+# Top-down open PlayStation 1 console view (mirrored/upside-down from front):
+#   - Flanking shoulders reach y=0; center lid panel notches down to y=NOTCH_Y.
+#   - OPEN button (upside-down) left of center seam, POWER + LED + RESET right.
+#   - Circular open CD bay curves up to y=14 and opens off the bottom edge.
+#   - Partially-obscured laser pickup lens sits just left of center at bottom edge.
+# All seams, buttons, and bay stay strictly inside x in [200..520] (refit_band).
 BAR_W = 720
 BAR_H = 58
-BAR_HOLE = (232.0, 488.0)   # seated 240 + 16
-BAR_DEPTH = 44.0
-BAR_ROUND = 28.0
+BAR_NOTCH_Y = 6.0
+BAR_SEAM_L = 246.0
+BAR_SEAM_R = 474.0
+BAR_BAY_CX = 360.0
+BAR_BAY_CY = 152.0
+BAR_BAY_R = 138.0
+BAR_LENS_X = 340.0
+BAR_LENS_Y = 60.0
 
 
 def clamp(v, lo, hi):
@@ -321,71 +332,144 @@ def generate_disc_assets():
     (HOME_OUT / "psx_chip.svg").write_text(chip_svg, encoding="utf-8")
 
 
-def hole_sdf(x, y):
-    """Signed distance to the PlayStation disc-tray slot opening (negative = inside hole).
-    Opening spans x in [232, 488], y in [-inf, 44], with smooth rounded lower corners (r=28).
-    """
-    x0, x1 = BAR_HOLE
-    d = BAR_DEPTH
-    r = BAR_ROUND
-    # Top of opening extends above y=0, so clamp y only against the rounded bottom corners.
-    ix = clamp(x, x0 + r, x1 - r)
-    if y <= d - r:
-        # Straight vertical sides
-        if x < x0:
-            return x0 - x
-        if x > x1:
-            return x - x1
-        return -min(x - x0, x1 - x)
-    # Lower rounded section
-    dx = x - ix
-    dy = y - (d - r)
-    return math.hypot(dx, dy) - r
+def bay_sdf(x, y):
+    """Signed distance to the circular open PS1 CD bay (negative = inside bay)."""
+    return math.hypot(x - BAR_BAY_CX, y - BAR_BAY_CY) - BAR_BAY_R
+
+
+# Single-stroke vector glyph polylines (unit box 0..1) for crisp anti-aliased
+# upside-down OPEN / POWER labels on the circular PS1 console buttons.
+_BTN_GLYPHS = {
+    "O": [((0.50, 0.08), (0.20, 0.14), (0.08, 0.36), (0.08, 0.64),
+           (0.20, 0.86), (0.50, 0.92), (0.80, 0.86), (0.92, 0.64),
+           (0.92, 0.36), (0.80, 0.14), (0.50, 0.08))],
+    "P": [((0.14, 0.92), (0.14, 0.08), (0.62, 0.08), (0.84, 0.18),
+           (0.86, 0.36), (0.64, 0.50), (0.14, 0.50))],
+    "E": [((0.84, 0.08), (0.14, 0.08), (0.14, 0.92), (0.86, 0.92)),
+          ((0.14, 0.50), (0.72, 0.50))],
+    "N": [((0.14, 0.92), (0.14, 0.08), (0.86, 0.92), (0.86, 0.08))],
+    "W": [((0.06, 0.08), (0.25, 0.92), (0.50, 0.34), (0.75, 0.92), (0.94, 0.08))],
+    "R": [((0.14, 0.92), (0.14, 0.08), (0.62, 0.08), (0.84, 0.18),
+           (0.86, 0.35), (0.64, 0.49), (0.14, 0.49)),
+          ((0.52, 0.49), (0.86, 0.92))],
+}
+
+
+def _seg_dist(px, py, ax, ay, bx, by):
+    vx = bx - ax
+    vy = by - ay
+    l2 = vx * vx + vy * vy
+    if l2 <= 1e-8:
+        return math.hypot(px - ax, py - ay)
+    t = clamp(((px - ax) * vx + (py - ay) * vy) / l2, 0.0, 1.0)
+    return math.hypot(px - (ax + t * vx), py - (ay + t * vy))
+
+
+def _stamp_button_label_upside_down(buf, pw, ph, scale, cx, cy, word, rgb):
+    """Render `word` rotated 180 degrees centered at logical (cx, cy)."""
+    glyph_w = 2.95
+    glyph_h = 3.55
+    gap = 0.72
+    total_w = len(word) * glyph_w + max(0, len(word) - 1) * gap
+    half_stroke = 0.34
+    aa = 0.45 / scale
+    r_ink, g_ink, b_ink = rgb
+
+    # Build segments in rotated (180 deg) logical coordinates
+    segs = []
+    for idx, ch in enumerate(word):
+        x0 = -total_w * 0.5 + idx * (glyph_w + gap)
+        y0 = -glyph_h * 0.5
+        for poly in _BTN_GLYPHS[ch]:
+            for i in range(len(poly) - 1):
+                ax = x0 + poly[i][0] * glyph_w
+                ay = y0 + poly[i][1] * glyph_h
+                bx = x0 + poly[i + 1][0] * glyph_w
+                by = y0 + poly[i + 1][1] * glyph_h
+                # Rotate 180 degrees around button center (cx, cy)
+                segs.append((cx - ax, cy - ay, cx - bx, cy - by))
+
+    min_px = max(0, int(math.floor((cx - total_w * 0.5 - 1.5) * scale)))
+    max_px = min(pw - 1, int(math.ceil((cx + total_w * 0.5 + 1.5) * scale)))
+    min_py = max(0, int(math.floor((cy - glyph_h * 0.5 - 1.5) * scale)))
+    max_py = min(ph - 1, int(math.ceil((cy + glyph_h * 0.5 + 1.5) * scale)))
+    inv_k = 1.0 / scale
+
+    for py in range(min_py, max_py + 1):
+        y = (py + 0.5) * inv_k
+        row = py * pw * 4
+        for px in range(min_px, max_px + 1):
+            x = (px + 0.5) * inv_k
+            best = 1e9
+            for ax, ay, bx, by in segs:
+                d = _seg_dist(x, y, ax, ay, bx, by)
+                if d < best:
+                    best = d
+            if best < half_stroke + aa:
+                cov = 1.0 - smoothstep(half_stroke - aa, half_stroke + aa, best)
+                a = cov * 0.88
+                i = row + px * 4
+                dst_a = buf[i + 3]
+                if dst_a == 0:
+                    continue
+                inv = 1.0 - a
+                buf[i] = clamp_u8(buf[i] * inv + r_ink * a)
+                buf[i + 1] = clamp_u8(buf[i + 1] * inv + g_ink * a)
+                buf[i + 2] = clamp_u8(buf[i + 2] * inv + b_ink * a)
 
 
 def generate_slot_bars():
-    """Generate slot_front_psx*.png and slot_back_psx*.png (2160x174 RGBA) in 3 themes."""
+    """Generate slot_front_psx*.png and slot_back_psx*.png (2160x174 RGBA) in 3 themes.
+
+    Mirrored top-down open PlayStation 1 console view with notched center panel,
+    upside-down OPEN (left) / POWER + LED + RESET (right) buttons, circular open
+    CD bay opening off the bottom edge, and mostly-obscured laser pickup lens
+    peeking up just left of center right at the bottom edge.
+    """
     pw, ph = BAR_W * K, BAR_H * K
     inv_k = 1.0 / K
 
     themes = {
         # Classic PlayStation 1 grey plastic (light enough for dark ink, distinct from NES/SNES)
         "": dict(
-            plastic=(184, 186, 191),
-            floor=(52, 54, 60),
-            led=(86, 192, 114),
-            light_boost=30,
-            dark_drop=30,
+            plastic=(192, 193, 197),
+            floor=(48, 50, 56),
+            led=(82, 206, 114),
+            ink=(94, 168, 178),
+            light_boost=28,
+            dark_drop=32,
             is_dark=False,
         ),
         "_dark": dict(
-            plastic=(46, 48, 53),
-            floor=(24, 25, 28),
-            led=(72, 128, 86),
-            light_boost=36,
+            plastic=(48, 50, 56),
+            floor=(22, 23, 27),
+            led=(74, 152, 92),
+            ink=(92, 148, 158),
+            light_boost=32,
             dark_drop=24,
             is_dark=True,
         ),
         "_light": dict(
-            plastic=(229, 228, 222),
-            floor=(72, 74, 80),
-            led=(140, 178, 148),
-            light_boost=18,
-            dark_drop=30,
+            plastic=(230, 229, 224),
+            floor=(68, 70, 76),
+            led=(120, 184, 134),
+            ink=(108, 158, 166),
+            light_boost=20,
+            dark_drop=28,
             is_dark=False,
         ),
     }
 
-    # Precompute hole SDF & side button details across the 2160x174 grid once.
-    # Power button (left of opening) at cx=213, cy=29, r=9.5; LED at (213, 14.5), r=2.0
-    # Open button (right of opening) at cx=507, cy=29, r=9.5
-    # All strictly inside [200..520] so refit_band repeats plain sides cleanly!
-    x0, x1 = BAR_HOLE
+    # All buttons and seams strictly inside x in [200..520] for refit_band!
+    opn_x, opn_y, opn_r = 223.0, 28.5, 16.5
+    pwr_x, pwr_y, pwr_r = 497.0, 28.5, 16.5
+    rst_x, rst_y, rst_r = 497.0, 58.0, 9.5
 
     for suffix, t in themes.items():
         pr, pg, pb = t["plastic"]
         fr, fg, fb = t["floor"]
         led_r, led_g, led_b = t["led"]
+        ink_rgb = t["ink"]
         lboost = t["light_boost"]
         ddrop = t["dark_drop"]
 
@@ -394,161 +478,239 @@ def generate_slot_bars():
 
         for py in range(ph):
             y = (py + 0.5) * inv_k
-            t_y = y / BAR_H
-            # Soft vertical shading across plastic body
-            v_fall = -15.0 * t_y
+            v_fall = -12.0 * (y / BAR_H)
 
-            # Top bevel seam & bottom edge shade
             edge_delta = 0.0
             if py < K:
-                edge_delta = -ddrop * 0.9
+                edge_delta = -ddrop * 0.65
             elif py < 2 * K:
-                edge_delta = lboost * 0.95
-            elif py >= ph - 2 * K:
-                f = 1.0 - (ph - 1 - py) / (2.0 * K)
-                edge_delta = -ddrop * 0.85 * f
-
-            # Inside-well base gradient (back wall falls into shadow near top)
-            well_shade = 1.0 - 0.52 * max(0.0, 1.0 - y / 16.0)
+                edge_delta = lboost * 0.85
 
             row_off = py * pw * 4
             for px in range(pw):
                 x = (px + 0.5) * inv_k
                 idx = row_off + px * 4
 
-                # Fine matte plastic grain (deterministic per pixel)
-                g_noise = hash2(px, py) * 3.8
+                # Notched top silhouette: center lid panel steps down to BAR_NOTCH_Y
+                # between the vertical console seams (transparent above notch).
+                in_center_x = BAR_SEAM_L < x < BAR_SEAM_R
+                if in_center_x and y < BAR_NOTCH_Y - 0.5:
+                    continue
 
-                # Compute plastic face color
+                notch_alpha = 1.0
+                if in_center_x and y < BAR_NOTCH_Y + 0.5:
+                    notch_alpha = clamp(y - (BAR_NOTCH_Y - 0.5), 0.0, 1.0)
+
+                # Fine matte plastic grain (deterministic per pixel)
+                g_noise = hash2(px, py) * 3.4
+
                 r_c = pr + v_fall + edge_delta + g_noise
                 g_c = pg + v_fall + edge_delta + g_noise
                 b_c = pb + v_fall + edge_delta + g_noise
 
-                # Subtle horizontal moulding groove near top (PlayStation 1 console body seam)
-                if 5.2 <= y <= 6.8:
-                    r_c -= 10.0
-                    g_c -= 10.0
-                    b_c -= 10.0
-                elif 6.8 < y <= 8.0:
-                    r_c += 8.0
-                    g_c += 8.0
-                    b_c += 8.0
-
-                # PlayStation Power (left, cx=213) and Open (right, cx=507) circular buttons
-                # Strictly inside x in [200..520]!
-                for bx in (213.0, 507.0):
-                    bd = math.hypot(x - bx, y - 31.0)
-                    if bd < 10.5:
-                        # Recessed ring groove around button
-                        if 8.2 <= bd <= 10.2:
-                            # Top of groove darker, bottom catches light
-                            ring_lit = (y - 31.0) / max(bd, 1e-4)
-                            d_col = -26.0 + 18.0 * ring_lit
-                            r_c += d_col
-                            g_c += d_col
-                            b_c += d_col
-                        elif bd < 8.2:
-                            # Slightly convex circular PS1 button cap
-                            cap_lit = -(y - 31.0) / 8.2 * 8.0 + 4.0
-                            r_c += cap_lit
-                            g_c += cap_lit
-                            b_c += cap_lit
-                        # Subtle inner detail: power bar on left, small eject triangle on right
-                        if bx < 300.0:
-                            if abs(x - bx) < 0.8 and 27.5 <= y <= 31.5:
-                                r_c -= 18.0; g_c -= 18.0; b_c -= 18.0
-                        else:
-                            # Small open-lid icon line
-                            if abs(x - bx) < 2.6 and 32.2 <= y <= 33.4:
-                                r_c -= 18.0; g_c -= 18.0; b_c -= 18.0
-
-                # Tiny Power LED dot above the left Power button (cx=213, cy=15.5)
-                ld = math.hypot(x - 213.0, y - 15.5)
-                if ld < 2.3:
-                    t_led = 1.0 - smoothstep(1.3, 2.3, ld)
-                    r_c = r_c * (1.0 - t_led) + led_r * t_led
-                    g_c = g_c * (1.0 - t_led) + led_g * t_led
-                    b_c = b_c * (1.0 - t_led) + led_b * t_led
-
-                # Opening SDF (only near the opening x in [224..496])
-                if 224.0 <= x <= 496.0:
-                    sd = hole_sdf(x, y)
-                else:
-                    sd = 20.0
-
-                # Bevel rim on the plastic right outside the opening (sd in [0..2.2])
-                if -0.5 < sd < 2.6:
-                    rim_t = 1.0 - smoothstep(0.0, 2.6, abs(sd - 0.6))
-                    # Bottom lip catches light, upper sides fall in shade
-                    if y > 26.0:
-                        lip_f = smoothstep(26.0, 44.0, y)
-                        delta = rim_t * (lboost * 1.15 * lip_f - ddrop * 0.45 * (1.0 - lip_f))
+                # Bevel along top of the recessed center notch (y = BAR_NOTCH_Y)
+                if in_center_x and BAR_NOTCH_Y <= y <= BAR_NOTCH_Y + 2.4:
+                    if y < BAR_NOTCH_Y + 1.0:
+                        r_c -= ddrop * 0.65
+                        g_c -= ddrop * 0.65
+                        b_c -= ddrop * 0.65
                     else:
-                        delta = -rim_t * ddrop * 0.65
-                    r_c += delta
-                    g_c += delta
-                    b_c += delta
+                        t_hi = 1.0 - (y - (BAR_NOTCH_Y + 1.0)) / 1.4
+                        r_c += lboost * 0.85 * t_hi
+                        g_c += lboost * 0.85 * t_hi
+                        b_c += lboost * 0.85 * t_hi
 
-                # Hole mask: 1.0 inside hole, 0.0 on plastic face, smooth 1 px AA
-                hole_m = clamp(-sd / (0.7) + 0.5, 0.0, 1.0)
+                # Inner vertical walls on the raised flanking shoulders (notch sides)
+                for sx, side in ((BAR_SEAM_L, -1.0), (BAR_SEAM_R, 1.0)):
+                    d_wall = (x - sx) * side
+                    if y < BAR_NOTCH_Y + 1.0 and 0.0 <= d_wall <= 2.2:
+                        t_w = 1.0 - d_wall / 2.2
+                        r_c -= ddrop * 0.72 * t_w
+                        g_c -= ddrop * 0.72 * t_w
+                        b_c -= ddrop * 0.72 * t_w
 
-                # Front bar: plastic with hole cut out (alpha = 1 - hole_m)
+                # Iconic vertical PS1 body panel seams flanking the center bay
+                if y >= BAR_NOTCH_Y - 0.5:
+                    for sx in (BAR_SEAM_L, BAR_SEAM_R):
+                        d_s = x - sx
+                        if abs(d_s) < 2.2:
+                            if -1.0 <= d_s <= 0.75:
+                                t_s = 1.0 - abs(d_s + 0.125) / 0.875
+                                r_c -= ddrop * 1.18 * t_s
+                                g_c -= ddrop * 1.18 * t_s
+                                b_c -= ddrop * 1.18 * t_s
+                            elif 0.75 < d_s < 2.2:
+                                t_s = 1.0 - (d_s - 0.75) / 1.45
+                                r_c += lboost * 0.62 * t_s
+                                g_c += lboost * 0.62 * t_s
+                                b_c += lboost * 0.62 * t_s
+                            elif -2.2 < d_s < -1.0:
+                                t_s = 1.0 - (-1.0 - d_s) / 1.2
+                                r_c += lboost * 0.44 * t_s
+                                g_c += lboost * 0.44 * t_s
+                                b_c += lboost * 0.44 * t_s
+
+                # Diagonal lid-latch groove from OPEN button (left) down-right toward bay rim
+                if 232.0 <= x <= 262.0 and 38.0 <= y <= 58.0:
+                    d_latch = _seg_dist(x, y, 234.5, 40.5, 255.0, 56.5)
+                    if d_latch < 1.9:
+                        tl = 1.0 - d_latch / 1.9
+                        r_c -= ddrop * 0.68 * tl
+                        g_c -= ddrop * 0.68 * tl
+                        b_c -= ddrop * 0.68 * tl
+
+                # Vertical rectangular Power LED slot leading from POWER button (right) to top edge
+                if abs(x - pwr_x) < 2.2 and 0.8 <= y <= 12.2:
+                    r_c -= ddrop * 0.62
+                    g_c -= ddrop * 0.62
+                    b_c -= ddrop * 0.62
+                    if abs(x - pwr_x) < 1.15 and 2.8 <= y <= 9.2:
+                        r_c = led_r
+                        g_c = led_g
+                        b_c = led_b
+
+                # Mirrored PS1 buttons: OPEN (left), POWER (right), peeking RESET (bottom-right)
+                for bx, by, br in ((opn_x, opn_y, opn_r), (pwr_x, pwr_y, pwr_r), (rst_x, rst_y, rst_r)):
+                    bd = math.hypot(x - bx, y - by)
+                    if bd < br + 2.4:
+                        if br - 0.8 <= bd <= br + 1.8:
+                            lit = (y - by) / max(bd, 1e-4)
+                            d_col = -ddrop * 1.15 + (lboost * 0.85) * lit
+                            t_ring = clamp(1.0 - abs(bd - (br + 0.45)) / 1.35, 0.0, 1.0)
+                            r_c += d_col * t_ring
+                            g_c += d_col * t_ring
+                            b_c += d_col * t_ring
+                        elif bd < br - 0.8:
+                            nx = (x - bx) / br
+                            ny = (y - by) / br
+                            cap_lit = (-ny * 0.65 - nx * 0.25) * 14.0 + 5.0
+                            rim_spec = max(0.0, (bd / br - 0.72) / 0.28) * (-ny) * 12.0
+                            r_c += cap_lit + rim_spec
+                            g_c += cap_lit + rim_spec
+                            b_c += cap_lit + rim_spec
+
+                # Circular open CD bay SDF
+                sd = bay_sdf(x, y) if (BAR_SEAM_L - 2.0 <= x <= BAR_SEAM_R + 2.0) else 20.0
+
+                # Raised moulded bevel lip hugging the curved circular CD bay rim
+                if -0.5 < sd < 5.0:
+                    if 0.0 <= sd < 2.2:
+                        t_lip = clamp(1.0 - abs(sd - 1.0) / 1.2, 0.0, 1.0)
+                        r_c -= ddrop * 1.08 * t_lip
+                        g_c -= ddrop * 1.08 * t_lip
+                        b_c -= ddrop * 1.08 * t_lip
+                    elif 2.2 <= sd < 4.6:
+                        t_lip = clamp(1.0 - abs(sd - 3.3) / 1.3, 0.0, 1.0)
+                        r_c += lboost * 0.86 * t_lip
+                        g_c += lboost * 0.86 * t_lip
+                        b_c += lboost * 0.86 * t_lip
+
+                bay_m = clamp(-sd / 0.7 + 0.5, 0.0, 1.0)
+
                 fr_r = clamp_u8(r_c)
                 fr_g = clamp_u8(g_c)
                 fr_b = clamp_u8(b_c)
-                fr_a = clamp_u8((1.0 - hole_m) * 255.0)
+                fr_a = clamp_u8((1.0 - bay_m) * notch_alpha * 255.0)
                 front[idx] = fr_r
                 front[idx + 1] = fr_g
                 front[idx + 2] = fr_b
                 front[idx + 3] = fr_a
 
-                if hole_m <= 0.0:
+                if bay_m <= 0.0:
                     back[idx] = fr_r
                     back[idx + 1] = fr_g
                     back[idx + 2] = fr_b
-                    back[idx + 3] = 255
+                    back[idx + 3] = clamp_u8(notch_alpha * 255.0)
+                    continue
+
+                # --- Inside the circular open PlayStation 1 CD bay ---
+                ir = fr + g_noise * 0.35
+                ig = fg + g_noise * 0.35
+                ib = fb + g_noise * 0.35
+
+                wall_d = -sd
+                if wall_d < 12.0:
+                    rim_shadow = 1.0 - 0.54 * (1.0 - smoothstep(0.0, 9.0, wall_d))
+                    ir *= rim_shadow
+                    ig *= rim_shadow
+                    ib *= rim_shadow
+                    if abs(wall_d - 6.5) < 1.1:
+                        tl = 1.0 - abs(wall_d - 6.5) / 1.1
+                        ir += 12.0 * tl
+                        ig += 12.0 * tl
+                        ib += 12.0 * tl
                 else:
-                    # Inside the PlayStation disc tray well!
-                    ir = fr * well_shade + g_noise * 0.45
-                    ig = fg * well_shade + g_noise * 0.45
-                    ib = fb * well_shade + g_noise * 0.45
+                    ir += 5.0
+                    ig += 5.0
+                    ib += 5.0
 
-                    # Curved tray cradle shadow matching circular disc silhouette
-                    dx_c = (x - 360.0) / 128.0
-                    tray_y = 35.5 - 5.5 * (dx_c * dx_c)
-                    if abs(y - tray_y) < 1.3:
-                        ir += 16.0; ig += 16.0; ib += 16.0
-                    elif tray_y < y < tray_y + 3.0:
-                        ir *= 0.72; ig *= 0.72; ib *= 0.72
+                # Subtle concentric tray floor moulding ring deeper inside the bay
+                if abs(wall_d - 22.0) < 0.9:
+                    tl = 1.0 - abs(wall_d - 22.0) / 0.9
+                    ir += 6.0 * tl
+                    ig += 6.0 * tl
+                    ib += 6.0 * tl
 
-                    # Center spindle cradle boss at x=360, y=28..42
-                    if abs(x - 360.0) < 22.0 and y > 26.0:
-                        sp_t = 1.0 - smoothstep(14.0, 22.0, abs(x - 360.0))
-                        sp_h = smoothstep(26.0, 30.0, y)
-                        lift = 14.0 * sp_t * sp_h
-                        if abs(x - 360.0) < 6.0 and y > 30.0:
-                            lift += 10.0  # metallic spindle pin highlight
-                        ir += lift; ig += lift; ib += lift
+                # Subtle pickup track recess & guide rail peeking up near bottom-left of lens
+                if 314.0 <= x <= 354.0 and y >= 49.0:
+                    if abs(y - BAR_LENS_Y) < 9.0:
+                        ch_t = 1.0 - smoothstep(6.5, 9.0, abs(y - BAR_LENS_Y))
+                        ir = ir * (1.0 - 0.55 * ch_t) + 10.0 * ch_t
+                        ig = ig * (1.0 - 0.55 * ch_t) + 11.0 * ch_t
+                        ib = ib * (1.0 - 0.55 * ch_t) + 14.0 * ch_t
+                    if abs(y - (BAR_LENS_Y - 6.6)) < 1.1:
+                        rt = 1.0 - abs(y - (BAR_LENS_Y - 6.6)) / 1.1
+                        ir = ir * (1.0 - rt) + 112.0 * rt
+                        ig = ig * (1.0 - rt) + 118.0 * rt
+                        ib = ib * (1.0 - rt) + 126.0 * rt
 
-                    # Twin laser-sled guide rails on left & right inside well
-                    for rx in (x0 + 18.0, x1 - 18.0):
-                        if abs(x - rx) < 2.2 and 7.0 <= y <= 33.0:
-                            side_lit = 18.0 if x < rx + 0.6 else -10.0
-                            ir += side_lit; ig += side_lit; ib += side_lit
+                # Mostly-obscured optical pickup sled & cyan glass lens peeking up
+                # from the bottom edge slightly left of center (BAR_LENS_X, BAR_LENS_Y).
+                hx_d = abs(x - BAR_LENS_X) - 11.5
+                hy_d = abs(y - BAR_LENS_Y) - 7.5
+                head_sd = math.hypot(max(hx_d, 0.0), max(hy_d, 0.0)) + min(max(hx_d, hy_d), 0.0) - 3.0
+                if head_sd < 1.2:
+                    ht = 1.0 - smoothstep(-0.3, 0.8, head_sd)
+                    top_lit = 18.0 * clamp(1.0 - (y - (BAR_LENS_Y - 10.5)) / 14.0, 0.0, 1.0)
+                    hr, hg, hb = 32.0 + top_lit, 36.0 + top_lit, 42.0 + top_lit
+                    if abs(head_sd + 0.5) < 0.9:
+                        hr += 24.0
+                        hg += 28.0
+                        hb += 34.0
+                    ir = ir * (1.0 - ht) + hr * ht
+                    ig = ig * (1.0 - ht) + hg * ht
+                    ib = ib * (1.0 - ht) + hb * ht
 
-                    # Inner wall ambient occlusion right inside the hole edge
-                    wall_ao = smoothstep(-5.5, 0.0, sd)
-                    ao_mul = 1.0 - 0.48 * wall_ao
-                    ir *= ao_mul; ig *= ao_mul; ib *= ao_mul
+                ld = math.hypot((x - BAR_LENS_X) / 5.8, (y - BAR_LENS_Y) / 5.8)
+                if ld < 1.38:
+                    ct = 1.0 - smoothstep(1.05, 1.32, ld)
+                    ir = ir * (1.0 - ct) + 14.0 * ct
+                    ig = ig * (1.0 - ct) + 18.0 * ct
+                    ib = ib * (1.0 - ct) + 24.0 * ct
+                    if 0.86 <= ld <= 1.15:
+                        rt = 1.0 - abs(ld - 1.0) / 0.16
+                        ir += 42.0 * rt
+                        ig += 56.0 * rt
+                        ib += 68.0 * rt
+                    if ld < 0.84:
+                        gt = 1.0 - smoothstep(0.68, 0.84, ld)
+                        glint = math.exp(-((x - (BAR_LENS_X - 1.6)) ** 2 + (y - (BAR_LENS_Y - 1.6)) ** 2) / 2.6)
+                        lr = 16.0 + 175.0 * glint
+                        lg = 74.0 + 170.0 * glint
+                        lb = 118.0 + 140.0 * glint
+                        ir = ir * (1.0 - gt) + lr * gt
+                        ig = ig * (1.0 - gt) + lg * gt
+                        ib = ib * (1.0 - gt) + lb * gt
 
-                    # Composite inner well over plastic face via hole_m
-                    br = clamp_u8(ir * hole_m + r_c * (1.0 - hole_m))
-                    bg = clamp_u8(ig * hole_m + g_c * (1.0 - hole_m))
-                    bb = clamp_u8(ib * hole_m + b_c * (1.0 - hole_m))
-                    back[idx] = br
-                    back[idx + 1] = bg
-                    back[idx + 2] = bb
-                    back[idx + 3] = 255
+                back[idx] = clamp_u8(ir * bay_m + r_c * (1.0 - bay_m))
+                back[idx + 1] = clamp_u8(ig * bay_m + g_c * (1.0 - bay_m))
+                back[idx + 2] = clamp_u8(ib * bay_m + b_c * (1.0 - bay_m))
+                back[idx + 3] = clamp_u8(notch_alpha * 255.0)
+
+        # Stamp crisp upside-down OPEN (left) and POWER (right) button labels
+        for buf in (back, front):
+            _stamp_button_label_upside_down(buf, pw, ph, K, opn_x, opn_y, "OPEN", ink_rgb)
+            _stamp_button_label_upside_down(buf, pw, ph, K, pwr_x, pwr_y, "POWER", ink_rgb)
 
         write_png(HOME_OUT / f"slot_back_psx{suffix}.png", pw, ph, back, 6)
         write_png(HOME_OUT / f"slot_front_psx{suffix}.png", pw, ph, front, 6)
