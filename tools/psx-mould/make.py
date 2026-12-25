@@ -418,13 +418,106 @@ def _stamp_button_label_upside_down(buf, pw, ph, scale, cx, cy, word, rgb):
                 buf[i + 2] = clamp_u8(buf[i + 2] * inv + b_ink * a)
 
 
+def _tile_hash(ix, iy, period):
+    """Deterministic hash wrapped horizontally by `period` so refit_band tiles seamlessly."""
+    wx = ix % period
+    n = (wx * 374761393 + iy * 668265263) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((n ^ (n >> 16)) / 0xFFFFFFFF) - 0.5
+
+
+def _value_noise_x_tile(x, y, cell, period_px):
+    """Smooth bilinear value noise wrapped horizontally at `period_px`."""
+    period_cells = max(1, int(round(period_px / cell)))
+    fx = x / cell
+    fy = y / cell
+    ix = int(math.floor(fx))
+    iy = int(math.floor(fy))
+    tx = fx - ix
+    ty = fy - iy
+    tx = tx * tx * (3.0 - 2.0 * tx)
+    ty = ty * ty * (3.0 - 2.0 * ty)
+    v00 = _tile_hash(ix, iy, period_cells)
+    v10 = _tile_hash(ix + 1, iy, period_cells)
+    v01 = _tile_hash(ix, iy + 1, period_cells)
+    v11 = _tile_hash(ix + 1, iy + 1, period_cells)
+    top = v00 + (v10 - v00) * tx
+    bot = v01 + (v11 - v01) * tx
+    return top + (bot - top) * ty
+
+
+def _build_abs_plastic_maps(pw, ph, scale):
+    """Precompute a fine, isotropic bead-blasted matte ABS stipple texture.
+
+    Matches injection-molded replacement shell grain (uniform tight micro-stipple
+    and subtle sparkle, without coarse orange-peel bumps or stucco directional slope).
+    Wrapped horizontally at the `refit_band` wing repeat period (160 logical px).
+    """
+    period_px = 160 * scale
+    tex = [0.0] * (pw * ph)
+    for py in range(ph):
+        row = py * pw
+        for px in range(pw):
+            # Primary crisp 1px bead-blast stipple
+            n1 = _tile_hash(px, py, period_px)
+            # Subtle sub-grain micro-cluster (1.35 texel scale) so it survives downscaling cleanly
+            n2 = _value_noise_x_tile(px + 0.5, py + 0.5, 1.35, period_px)
+            # Tiny sparse matte sparkle flecks (like glass-filled/EDM-textured ABS)
+            sp_h = _tile_hash(px + 37, py + 91, period_px)
+            sparkle = 0.65 if sp_h > 0.455 else (-0.25 if sp_h < -0.455 else 0.0)
+            # Almost-imperceptible broad tonal variation to keep wide wings natural
+            mottle = _value_noise_x_tile(px + 0.5, py + 0.5, 48.0, period_px)
+            tex[row + px] = n1 * 0.72 + n2 * 0.34 + sparkle * 0.40 + mottle * 0.14
+    return tex
+
+
+def _round_rect_sdf(x, y, cx, cy, hw, hh, r):
+    """Signed distance to an axis-aligned rounded rectangle (negative inside)."""
+    dx = abs(x - cx) - (hw - r)
+    dy = abs(y - cy) - (hh - r)
+    return math.hypot(max(dx, 0.0), max(dy, 0.0)) + min(max(dx, dy), 0.0) - r
+
+
+def _poly_sdf(x, y, pts):
+    """Signed distance to a simple closed polygon (negative inside, positive outside)."""
+    n = len(pts)
+    best_d2 = 1e18
+    inside = False
+    px, py = pts[n - 1]
+    for qx, qy in pts:
+        # Ray-casting even-odd rule for inside test
+        if (qy > y) != (py > y):
+            x_int = (px - qx) * (y - qy) / (py - qy) + qx
+            if x < x_int:
+                inside = not inside
+        # Squared distance to edge (px, py) -> (qx, qy)
+        ex = qx - px
+        ey = qy - py
+        l2 = ex * ex + ey * ey
+        if l2 > 1e-10:
+            t = clamp(((x - px) * ex + (y - py) * ey) / l2, 0.0, 1.0)
+            dx = x - (px + t * ex)
+            dy = y - (py + t * ey)
+        else:
+            dx = x - px
+            dy = y - py
+        d2 = dx * dx + dy * dy
+        if d2 < best_d2:
+            best_d2 = d2
+        px, py = qx, qy
+    d = math.sqrt(best_d2)
+    return -d if inside else d
+
+
 def generate_slot_bars():
     """Generate slot_front_psx*.png and slot_back_psx*.png (2160x174 RGBA) in 3 themes.
 
     Mirrored top-down open PlayStation 1 console view with notched center panel,
     upside-down OPEN (left) / POWER + LED + RESET (right) buttons, circular open
-    CD bay opening off the bottom edge, and mostly-obscured laser pickup lens
-    peeking up just left of center right at the bottom edge.
+    CD bay opening off the bottom edge with molded same-colour inner tray walls,
+    embossed warning plate, OPEN clamp-release notch, stepped matte-black
+    KSM-440 laser-deck cover plate, copper flex ribbon, and optical pickup lens
+    peeking up at (BAR_LENS_X, BAR_LENS_Y) just left of center.
     """
     pw, ph = BAR_W * K, BAR_H * K
     inv_k = 1.0 / K
@@ -432,46 +525,154 @@ def generate_slot_bars():
     themes = {
         # Classic PlayStation 1 grey plastic (light enough for dark ink, distinct from NES/SNES)
         "": dict(
-            plastic=(192, 193, 197),
-            floor=(48, 50, 56),
+            plastic=(188, 190, 194),
+            tray=(165, 167, 171),
+            deck=(21, 22, 26),
+            deck_hi=34.0,
+            deck_lo=12.0,
+            copper_hi=(198, 124, 56),
+            copper_mid=(160, 92, 38),
+            copper_lo=(76, 38, 14),
+            moat_rgb=(28, 30, 34),
+            floor=(42, 44, 50),
             led=(82, 206, 114),
             ink=(94, 168, 178),
-            light_boost=28,
-            dark_drop=32,
+            light_boost=30,
+            dark_drop=46,
+            grain_amp=13.5,
+            tray_hi=26.0,
+            tray_lo=34.0,
+            tray_ao=0.58,
+            latch_rgb=(176, 179, 184),
             is_dark=False,
         ),
         "_dark": dict(
-            plastic=(48, 50, 56),
-            floor=(22, 23, 27),
+            plastic=(42, 44, 48),
+            tray=(39, 41, 46),
+            deck=(8, 9, 11),
+            deck_hi=28.0,
+            deck_lo=6.0,
+            copper_hi=(162, 98, 44),
+            copper_mid=(118, 68, 28),
+            copper_lo=(50, 26, 10),
+            moat_rgb=(8, 9, 11),
+            floor=(14, 15, 18),
             led=(74, 152, 92),
             ink=(92, 148, 158),
-            light_boost=32,
-            dark_drop=24,
+            light_boost=24,
+            dark_drop=32,
+            grain_amp=11.0,
+            tray_hi=20.0,
+            tray_lo=24.0,
+            tray_ao=0.68,
+            latch_rgb=(74, 78, 84),
             is_dark=True,
         ),
         "_light": dict(
-            plastic=(230, 229, 224),
-            floor=(68, 70, 76),
+            plastic=(226, 225, 220),
+            tray=(202, 201, 196),
+            deck=(23, 24, 28),
+            deck_hi=36.0,
+            deck_lo=13.0,
+            copper_hi=(206, 130, 60),
+            copper_mid=(168, 98, 42),
+            copper_lo=(84, 44, 16),
+            moat_rgb=(44, 46, 52),
+            floor=(58, 60, 66),
             led=(120, 184, 134),
             ink=(108, 158, 166),
             light_boost=20,
-            dark_drop=28,
+            dark_drop=40,
+            grain_amp=11.0,
+            tray_hi=22.0,
+            tray_lo=30.0,
+            tray_ao=0.50,
+            latch_rgb=(210, 209, 204),
             is_dark=False,
         ),
     }
+
+    # Precompute tileable bead-blasted ABS plastic bump map once for all themes.
+    plastic_map = _build_abs_plastic_maps(pw, ph, K)
 
     # All buttons and seams strictly inside x in [200..520] for refit_band!
     opn_x, opn_y, opn_r = 223.0, 28.5, 16.5
     pwr_x, pwr_y, pwr_r = 497.0, 28.5, 16.5
     rst_x, rst_y, rst_r = 497.0, 58.0, 9.5
 
+    # Overhead light unit vector matching outer shell bevels (slightly top-left).
+    lx_u, ly_u = -0.32, -0.947
+
+    # Stepped/chamfered matte-black KSM-440 laser-deck cover plate polygon,
+    # mirrored 180 deg from front-facing photos (OPEN left, POWER right, front top).
+    # Extends below y=58 so the bottom edge crops cleanly without a fake seam.
+    ksm_poly = [
+        (289.0, 66.0),
+        (289.0, 57.5),
+        (304.5, 43.2),
+        (344.5, 43.2),
+        (348.0, 41.8),
+        (351.2, 38.0),
+        (355.0, 36.8),
+        (408.5, 36.8),
+        (413.0, 39.2),
+        (430.5, 56.5),
+        (432.5, 66.0),
+    ]
+
+    # Slightly expanded tray-cavity surround hugging the KSM-440 plate.
+    ksm_well_poly = [
+        (284.0, 66.0),
+        (284.0, 56.2),
+        (302.5, 40.0),
+        (341.8, 40.0),
+        (347.2, 34.4),
+        (410.5, 34.4),
+        (434.2, 56.2),
+        (436.2, 66.0),
+    ]
+
+    # Right-side (POWER) recessed flat tray pocket curving along the right arc.
+    pwr_pocket_poly = [
+        (416.0, 34.5),
+        (456.0, 34.5),
+        (458.0, 66.0),
+        (435.5, 66.0),
+        (432.5, 53.5),
+        (415.0, 37.8),
+    ]
+
+    # Exposed rectangular pickup slot cutout inside the black KSM-440 plate,
+    # centered around the pickup sled and extending LEFT toward OPEN.
+    slot_x0, slot_x1 = 297.5, 360.5
+    slot_y0, slot_y1 = 49.6, 66.0
+
+    # Embossed warning-plate rectangle centered above the KSM-440 front tab.
+    warn_cx, warn_cy, warn_hw, warn_hh = 360.0, 28.6, 24.5, 3.4
+
+    # Ejector-pin dimples (primary cleanly on the flat OPEN-side molded shelf, secondary right).
+    dimples = ((322.0, 36.2, 1.5), (424.5, 42.6, 1.35))
+
     for suffix, t in themes.items():
         pr, pg, pb = t["plastic"]
+        tr, tg, tb_base = t["tray"]
+        dr, dg, db = t["deck"]
+        deck_hi = t["deck_hi"]
+        deck_lo = t["deck_lo"]
+        c_hi = t["copper_hi"]
+        c_mid = t["copper_mid"]
+        c_lo = t["copper_lo"]
+        mr, mg, mb = t["moat_rgb"]
         fr, fg, fb = t["floor"]
         led_r, led_g, led_b = t["led"]
         ink_rgb = t["ink"]
         lboost = t["light_boost"]
         ddrop = t["dark_drop"]
+        grain_amp = t["grain_amp"]
+        tray_hi = t["tray_hi"]
+        tray_lo = t["tray_lo"]
+        tray_ao = t["tray_ao"]
+        latch_rgb = t["latch_rgb"]
 
         back = bytearray(pw * ph * 4)
         front = bytearray(pw * ph * 4)
@@ -491,119 +692,174 @@ def generate_slot_bars():
                 x = (px + 0.5) * inv_k
                 idx = row_off + px * 4
 
-                # Notched top silhouette: center lid panel steps down to BAR_NOTCH_Y
-                # between the vertical console seams (transparent above notch).
-                in_center_x = BAR_SEAM_L < x < BAR_SEAM_R
-                if in_center_x and y < BAR_NOTCH_Y - 0.5:
-                    continue
-
+                # Notched top silhouette with chamfered outer shoulder corners
+                # matching the real PS1 replacement shell geometry (r=2.8).
                 notch_alpha = 1.0
-                if in_center_x and y < BAR_NOTCH_Y + 0.5:
-                    notch_alpha = clamp(y - (BAR_NOTCH_Y - 0.5), 0.0, 1.0)
-
-                # Fine matte plastic grain (deterministic per pixel)
-                g_noise = hash2(px, py) * 3.4
-
-                r_c = pr + v_fall + edge_delta + g_noise
-                g_c = pg + v_fall + edge_delta + g_noise
-                b_c = pb + v_fall + edge_delta + g_noise
-
-                # Bevel along top of the recessed center notch (y = BAR_NOTCH_Y)
-                if in_center_x and BAR_NOTCH_Y <= y <= BAR_NOTCH_Y + 2.4:
-                    if y < BAR_NOTCH_Y + 1.0:
-                        r_c -= ddrop * 0.65
-                        g_c -= ddrop * 0.65
-                        b_c -= ddrop * 0.65
+                if BAR_SEAM_L - 3.0 < x < BAR_SEAM_R + 3.0 and y < BAR_NOTCH_Y + 0.5:
+                    if BAR_SEAM_L < x < BAR_SEAM_R:
+                        if y < BAR_NOTCH_Y - 0.5:
+                            continue
+                        notch_alpha = clamp(y - (BAR_NOTCH_Y - 0.5), 0.0, 1.0)
                     else:
-                        t_hi = 1.0 - (y - (BAR_NOTCH_Y + 1.0)) / 1.4
-                        r_c += lboost * 0.85 * t_hi
-                        g_c += lboost * 0.85 * t_hi
-                        b_c += lboost * 0.85 * t_hi
+                        # Rounded top-inner corner on flanking shoulders (r=2.8)
+                        cr = 2.8
+                        cx_c = (BAR_SEAM_L - cr) if x <= BAR_SEAM_L else (BAR_SEAM_R + cr)
+                        if y < cr:
+                            if (x <= BAR_SEAM_L and x > cx_c) or (x >= BAR_SEAM_R and x < cx_c):
+                                d_c = math.hypot(x - cx_c, y - cr) - cr
+                                if d_c > 0.5:
+                                    continue
+                                notch_alpha = clamp(0.5 - d_c, 0.0, 1.0)
 
-                # Inner vertical walls on the raised flanking shoulders (notch sides)
+                # Fine uniform bead-blasted matte ABS stipple across shell & buttons
+                p_tex = plastic_map[py * pw + px]
+                g_noise = p_tex * grain_amp
+
+                # Recessed center panel sits subtly lower/cooler than raised flanking blocks
+                panel_drop = -6.0 if (BAR_SEAM_L < x < BAR_SEAM_R) else 0.0
+
+                r_c = pr + v_fall + edge_delta + panel_drop + g_noise
+                g_c = pg + v_fall + edge_delta + panel_drop + g_noise
+                b_c = pb + v_fall + edge_delta + panel_drop + g_noise
+
+                # Deep subtle AO tucked along the base of the notch step
+                in_center_x = BAR_SEAM_L < x < BAR_SEAM_R
+                if in_center_x and BAR_NOTCH_Y <= y <= BAR_NOTCH_Y + 3.6:
+                    if y < BAR_NOTCH_Y + 0.85:
+                        r_c -= ddrop * 0.92
+                        g_c -= ddrop * 0.92
+                        b_c -= ddrop * 0.92
+                    elif y < BAR_NOTCH_Y + 2.1:
+                        t_hi = 1.0 - (y - (BAR_NOTCH_Y + 0.85)) / 1.25
+                        r_c += lboost * 0.95 * t_hi
+                        g_c += lboost * 0.95 * t_hi
+                        b_c += lboost * 0.95 * t_hi
+
+                # Crisp top chamfer on raised flanking shoulders near the notch
                 for sx, side in ((BAR_SEAM_L, -1.0), (BAR_SEAM_R, 1.0)):
                     d_wall = (x - sx) * side
-                    if y < BAR_NOTCH_Y + 1.0 and 0.0 <= d_wall <= 2.2:
-                        t_w = 1.0 - d_wall / 2.2
-                        r_c -= ddrop * 0.72 * t_w
-                        g_c -= ddrop * 0.72 * t_w
-                        b_c -= ddrop * 0.72 * t_w
+                    if y < BAR_NOTCH_Y + 1.5 and 0.0 <= d_wall <= 2.6:
+                        if d_wall < 1.0:
+                            t_w = 1.0 - d_wall / 1.0
+                            r_c -= ddrop * 1.15 * t_w
+                            g_c -= ddrop * 1.15 * t_w
+                            b_c -= ddrop * 1.15 * t_w
+                        else:
+                            t_w = 1.0 - (d_wall - 1.0) / 1.6
+                            r_c += lboost * 0.72 * t_w
+                            g_c += lboost * 0.72 * t_w
+                            b_c += lboost * 0.72 * t_w
 
-                # Iconic vertical PS1 body panel seams flanking the center bay
+                # Deep, crisp vertical PS1 seam trenches flanking the center bay
                 if y >= BAR_NOTCH_Y - 0.5:
                     for sx in (BAR_SEAM_L, BAR_SEAM_R):
                         d_s = x - sx
-                        if abs(d_s) < 2.2:
-                            if -1.0 <= d_s <= 0.75:
-                                t_s = 1.0 - abs(d_s + 0.125) / 0.875
-                                r_c -= ddrop * 1.18 * t_s
-                                g_c -= ddrop * 1.18 * t_s
-                                b_c -= ddrop * 1.18 * t_s
-                            elif 0.75 < d_s < 2.2:
-                                t_s = 1.0 - (d_s - 0.75) / 1.45
-                                r_c += lboost * 0.62 * t_s
-                                g_c += lboost * 0.62 * t_s
-                                b_c += lboost * 0.62 * t_s
-                            elif -2.2 < d_s < -1.0:
-                                t_s = 1.0 - (-1.0 - d_s) / 1.2
-                                r_c += lboost * 0.44 * t_s
-                                g_c += lboost * 0.44 * t_s
-                                b_c += lboost * 0.44 * t_s
+                        if abs(d_s) < 3.4:
+                            if abs(d_s) <= 1.05:
+                                # Deep near-black seam crevice
+                                t_s = 1.0 - smoothstep(0.45, 1.05, abs(d_s))
+                                r_c = r_c * (1.0 - 0.88 * t_s) + 4.0 * t_s
+                                g_c = g_c * (1.0 - 0.88 * t_s) + 4.0 * t_s
+                                b_c = b_c * (1.0 - 0.88 * t_s) + 5.0 * t_s
+                            elif 1.05 < abs(d_s) < 2.2:
+                                # Crisp bevel lip catching light on both sides of the trench
+                                t_b = 1.0 - abs(abs(d_s) - 1.55) / 0.65
+                                t_b = clamp(t_b, 0.0, 1.0)
+                                side_mul = 0.92 if d_s > 0.0 else 0.70
+                                r_c += lboost * side_mul * t_b
+                                g_c += lboost * side_mul * t_b
+                                b_c += lboost * side_mul * t_b
+                            # Soft contact AO creeping just onto the lower center panel
+                            if (sx == BAR_SEAM_L and 1.2 < d_s < 6.0) or (sx == BAR_SEAM_R and -6.0 < d_s < -1.2):
+                                ao_t = 1.0 - (abs(d_s) - 1.2) / 4.8
+                                r_c -= ddrop * 0.16 * ao_t
+                                g_c -= ddrop * 0.16 * ao_t
+                                b_c -= ddrop * 0.16 * ao_t
 
-                # Diagonal lid-latch groove from OPEN button (left) down-right toward bay rim
-                if 232.0 <= x <= 262.0 and 38.0 <= y <= 58.0:
-                    d_latch = _seg_dist(x, y, 234.5, 40.5, 255.0, 56.5)
-                    if d_latch < 1.9:
-                        tl = 1.0 - d_latch / 1.9
-                        r_c -= ddrop * 0.68 * tl
-                        g_c -= ddrop * 0.68 * tl
-                        b_c -= ddrop * 0.68 * tl
+                # Circular open CD bay SDF (computed before seam so diagonal rib stops cleanly at rim)
+                sd = bay_sdf(x, y) if (BAR_SEAM_L - 2.0 <= x <= BAR_SEAM_R + 2.0) else 20.0
 
-                # Vertical rectangular Power LED slot leading from POWER button (right) to top edge
-                if abs(x - pwr_x) < 2.2 and 0.8 <= y <= 12.2:
-                    r_c -= ddrop * 0.62
-                    g_c -= ddrop * 0.62
-                    b_c -= ddrop * 0.62
-                    if abs(x - pwr_x) < 1.15 and 2.8 <= y <= 9.2:
+                # Subtle raised molded diagonal rib connecting OPEN button (left) cleanly
+                # to the circular bay rim beside the squared-off clamp-release notch.
+                if sd > 0.05 and 234.0 <= x <= 265.0 and 37.5 <= y <= 55.5:
+                    d_latch = _seg_dist(x, y, 236.2, 39.0, 263.5, 52.8)
+                    if d_latch < 2.6:
+                        side = (x - 236.2) * 13.8 - (y - 39.0) * 27.3
+                        if d_latch <= 0.68:
+                            tl = 1.0 - smoothstep(0.22, 0.68, d_latch)
+                            r_c = r_c * (1.0 - 0.68 * tl) + 12.0 * tl
+                            g_c = g_c * (1.0 - 0.68 * tl) + 12.0 * tl
+                            b_c = b_c * (1.0 - 0.68 * tl) + 14.0 * tl
+                        else:
+                            tb = 1.0 - (d_latch - 0.68) / 1.92
+                            mul = 0.85 if side > 0.0 else -0.26
+                            r_c += lboost * mul * tb
+                            g_c += lboost * mul * tb
+                            b_c += lboost * mul * tb
+
+                # Crisp recessed vertical Power LED slot from top edge (y=0) into POWER button
+                if abs(x - pwr_x) < 2.6 and 0.0 <= y <= 13.5:
+                    dx_l = abs(x - pwr_x)
+                    if dx_l < 1.7:
+                        slot_t = 1.0 - smoothstep(1.15, 1.7, dx_l)
+                        r_c = r_c * (1.0 - 0.84 * slot_t) + 6.0 * slot_t
+                        g_c = g_c * (1.0 - 0.84 * slot_t) + 6.0 * slot_t
+                        b_c = b_c * (1.0 - 0.84 * slot_t) + 8.0 * slot_t
+                    else:
+                        tb = 1.0 - (dx_l - 1.7) / 0.9
+                        r_c += lboost * 0.55 * tb
+                        g_c += lboost * 0.55 * tb
+                        b_c += lboost * 0.55 * tb
+                    if dx_l < 1.05 and 2.5 <= y <= 9.2:
                         r_c = led_r
                         g_c = led_g
                         b_c = led_b
 
                 # Mirrored PS1 buttons: OPEN (left), POWER (right), peeking RESET (bottom-right)
+                # Deep crisp dark moat around each flat-to-gently-domed matte ABS button cap.
                 for bx, by, br in ((opn_x, opn_y, opn_r), (pwr_x, pwr_y, pwr_r), (rst_x, rst_y, rst_r)):
                     bd = math.hypot(x - bx, y - by)
-                    if bd < br + 2.4:
-                        if br - 0.8 <= bd <= br + 1.8:
-                            lit = (y - by) / max(bd, 1e-4)
-                            d_col = -ddrop * 1.15 + (lboost * 0.85) * lit
-                            t_ring = clamp(1.0 - abs(bd - (br + 0.45)) / 1.35, 0.0, 1.0)
-                            r_c += d_col * t_ring
-                            g_c += d_col * t_ring
-                            b_c += d_col * t_ring
-                        elif bd < br - 0.8:
-                            nx = (x - bx) / br
-                            ny = (y - by) / br
-                            cap_lit = (-ny * 0.65 - nx * 0.25) * 14.0 + 5.0
-                            rim_spec = max(0.0, (bd / br - 0.72) / 0.28) * (-ny) * 12.0
-                            r_c += cap_lit + rim_spec
-                            g_c += cap_lit + rim_spec
-                            b_c += cap_lit + rim_spec
+                    if bd < br + 3.8:
+                        ny = (y - by) / max(bd, 1e-4)
+                        nx = (x - bx) / max(bd, 1e-4)
+                        if br - 0.7 <= bd <= br + 1.55:
+                            # Deep near-black recessed moat crevice around the button
+                            mid = br + 0.42
+                            t_gap = 1.0 - smoothstep(0.45, 1.15, abs(bd - mid))
+                            depth_mul = 0.90 if ny < 0.0 else 0.78
+                            r_c = r_c * (1.0 - depth_mul * t_gap) + 4.0 * t_gap
+                            g_c = g_c * (1.0 - depth_mul * t_gap) + 4.0 * t_gap
+                            b_c = b_c * (1.0 - depth_mul * t_gap) + 5.0 * t_gap
+                        elif br + 1.55 < bd < br + 3.4:
+                            # Crisp outer bevel highlight wrapping the button socket
+                            t_lip = 1.0 - abs(bd - (br + 2.15)) / 1.25
+                            t_lip = clamp(t_lip, 0.0, 1.0)
+                            lit = 0.35 + 0.65 * clamp(ny * 0.65 + 0.35, 0.0, 1.0)
+                            r_c += lboost * 0.78 * lit * t_lip
+                            g_c += lboost * 0.78 * lit * t_lip
+                            b_c += lboost * 0.78 * lit * t_lip
+                        elif bd < br - 0.7:
+                            # Flat-to-gently-domed matte ABS button cap with crisp top rim bevel
+                            nb = bd / br
+                            cap_lit = (-ny * 0.42 - nx * 0.14) * 10.0 + 2.0
+                            edge_ao = smoothstep(0.84, 1.0, nb) * 10.0
+                            rim_spec = max(0.0, (nb - 0.78) / 0.22) * clamp(-ny * 0.7 - nx * 0.3, 0.0, 1.0) * 14.0
+                            r_c += cap_lit + rim_spec - edge_ao
+                            g_c += cap_lit + rim_spec - edge_ao
+                            b_c += cap_lit + rim_spec - edge_ao
 
-                # Circular open CD bay SDF
-                sd = bay_sdf(x, y) if (BAR_SEAM_L - 2.0 <= x <= BAR_SEAM_R + 2.0) else 20.0
-
-                # Raised moulded bevel lip hugging the curved circular CD bay rim
-                if -0.5 < sd < 5.0:
-                    if 0.0 <= sd < 2.2:
-                        t_lip = clamp(1.0 - abs(sd - 1.0) / 1.2, 0.0, 1.0)
-                        r_c -= ddrop * 1.08 * t_lip
-                        g_c -= ddrop * 1.08 * t_lip
-                        b_c -= ddrop * 1.08 * t_lip
-                    elif 2.2 <= sd < 4.6:
-                        t_lip = clamp(1.0 - abs(sd - 3.3) / 1.3, 0.0, 1.0)
-                        r_c += lboost * 0.86 * t_lip
-                        g_c += lboost * 0.86 * t_lip
-                        b_c += lboost * 0.86 * t_lip
+                # Crisp outer circular rim bevel framing the open CD bay
+                if -0.5 < sd < 5.8:
+                    if 0.0 <= sd < 2.0:
+                        t_lip = 1.0 - smoothstep(0.5, 2.0, abs(sd - 0.75))
+                        r_c = r_c * (1.0 - 0.76 * t_lip) + mr * t_lip
+                        g_c = g_c * (1.0 - 0.76 * t_lip) + mg * t_lip
+                        b_c = b_c * (1.0 - 0.76 * t_lip) + mb * t_lip
+                    elif 2.0 <= sd < 5.4:
+                        t_lip = clamp(1.0 - abs(sd - 3.15) / 2.1, 0.0, 1.0)
+                        r_c += lboost * 0.88 * t_lip
+                        g_c += lboost * 0.88 * t_lip
+                        b_c += lboost * 0.88 * t_lip
 
                 bay_m = clamp(-sd / 0.7 + 0.5, 0.0, 1.0)
 
@@ -623,81 +879,389 @@ def generate_slot_bars():
                     back[idx + 3] = clamp_u8(notch_alpha * 255.0)
                     continue
 
-                # --- Inside the circular open PlayStation 1 CD bay ---
-                ir = fr + g_noise * 0.35
-                ig = fg + g_noise * 0.35
-                ib = fb + g_noise * 0.35
-
+                # ================================================================
+                # Inside the circular open PlayStation 1 CD tray (same-colour ABS)
+                # ================================================================
                 wall_d = -sd
-                if wall_d < 12.0:
-                    rim_shadow = 1.0 - 0.54 * (1.0 - smoothstep(0.0, 9.0, wall_d))
-                    ir *= rim_shadow
-                    ig *= rim_shadow
-                    ib *= rim_shadow
-                    if abs(wall_d - 6.5) < 1.1:
-                        tl = 1.0 - abs(wall_d - 6.5) / 1.1
-                        ir += 12.0 * tl
-                        ig += 12.0 * tl
-                        ib += 12.0 * tl
-                else:
-                    ir += 5.0
-                    ig += 5.0
-                    ib += 5.0
+                # Base molded plastic floor matches shell hue, gently cooler/recessed
+                # with subtle vertical depth gradient (top overhang slightly darker).
+                inner_grain = g_noise * 0.72
+                depth_grad = 6.0 * smoothstep(16.0, 56.0, y) - 5.0
+                ir = tr + depth_grad + inner_grain
+                ig = tg + depth_grad + inner_grain
+                ib = tb_base + depth_grad + inner_grain
 
-                # Subtle concentric tray floor moulding ring deeper inside the bay
-                if abs(wall_d - 22.0) < 0.9:
-                    tl = 1.0 - abs(wall_d - 22.0) / 0.9
-                    ir += 6.0 * tl
-                    ig += 6.0 * tl
-                    ib += 6.0 * tl
+                # Subtle concentric circular shadow along the overhanging rim wall
+                # and crisp lid-close moat/groove running around the bay perimeter.
+                if wall_d < 13.0:
+                    # Smooth contact AO from the overhanging outer shell rim
+                    rim_ao = 1.0 - (0.36 * (1.0 - smoothstep(0.0, 11.0, wall_d)))
+                    ir *= rim_ao
+                    ig *= rim_ao
+                    ib *= rim_ao
 
-                # Subtle pickup track recess & guide rail peeking up near bottom-left of lens
-                if 314.0 <= x <= 354.0 and y >= 49.0:
-                    if abs(y - BAR_LENS_Y) < 9.0:
-                        ch_t = 1.0 - smoothstep(6.5, 9.0, abs(y - BAR_LENS_Y))
-                        ir = ir * (1.0 - 0.55 * ch_t) + 10.0 * ch_t
-                        ig = ig * (1.0 - 0.55 * ch_t) + 11.0 * ch_t
-                        ib = ib * (1.0 - 0.55 * ch_t) + 14.0 * ch_t
-                    if abs(y - (BAR_LENS_Y - 6.6)) < 1.1:
-                        rt = 1.0 - abs(y - (BAR_LENS_Y - 6.6)) / 1.1
-                        ir = ir * (1.0 - rt) + 112.0 * rt
-                        ig = ig * (1.0 - rt) + 118.0 * rt
-                        ib = ib * (1.0 - rt) + 126.0 * rt
+                    # Outer vertical tray lip (wall_d 0.0..2.7) catches light subtly on bottom/sides
+                    if wall_d < 2.2:
+                        lip_t = 1.0 - smoothstep(0.0, 2.2, wall_d)
+                        ir = ir * (1.0 - 0.62 * lip_t) + mr * 0.62 * lip_t
+                        ig = ig * (1.0 - 0.62 * lip_t) + mg * 0.62 * lip_t
+                        ib = ib * (1.0 - 0.62 * lip_t) + mb * 0.62 * lip_t
+                    elif 2.2 <= wall_d < 3.4:
+                        # Narrow top lip of the lid-close moat catching crisp overhead light
+                        bt = 1.0 - abs(wall_d - 2.8) / 0.6
+                        ir += tray_hi * 0.70 * bt
+                        ig += tray_hi * 0.70 * bt
+                        ib += tray_hi * 0.70 * bt
 
-                # Mostly-obscured optical pickup sled & cyan glass lens peeking up
-                # from the bottom edge slightly left of center (BAR_LENS_X, BAR_LENS_Y).
-                hx_d = abs(x - BAR_LENS_X) - 11.5
-                hy_d = abs(y - BAR_LENS_Y) - 7.5
-                head_sd = math.hypot(max(hx_d, 0.0), max(hy_d, 0.0)) + min(max(hx_d, hy_d), 0.0) - 3.0
-                if head_sd < 1.2:
-                    ht = 1.0 - smoothstep(-0.3, 0.8, head_sd)
-                    top_lit = 18.0 * clamp(1.0 - (y - (BAR_LENS_Y - 10.5)) / 14.0, 0.0, 1.0)
-                    hr, hg, hb = 32.0 + top_lit, 36.0 + top_lit, 42.0 + top_lit
-                    if abs(head_sd + 0.5) < 0.9:
+                    # Deep dark circular lid-close moat/groove (wall_d 3.4..6.0)
+                    if 3.0 <= wall_d <= 6.4:
+                        m_d = abs(wall_d - 4.7)
+                        if m_d < 1.65:
+                            mt = 1.0 - smoothstep(0.55, 1.65, m_d)
+                            ir = ir * (1.0 - (0.86 * mt)) + mr * (0.86 * mt)
+                            ig = ig * (1.0 - (0.86 * mt)) + mg * (0.86 * mt)
+                            ib = ib * (1.0 - (0.86 * mt)) + mb * (0.86 * mt)
+
+                    # Raised molded inner circular rim wall (wall_d 6.0..8.6)
+                    if 5.8 <= wall_d <= 8.8:
+                        rt = 1.0 - abs(wall_d - 7.1) / 1.5
+                        rt = clamp(rt, 0.0, 1.0)
+                        ir += tray_hi * 0.92 * rt
+                        ig += tray_hi * 0.92 * rt
+                        ib += tray_hi * 0.92 * rt
+                    elif 8.8 < wall_d < 11.2:
+                        # Gentle soft step down onto the flat molded circular tray floor
+                        st = 1.0 - (wall_d - 8.8) / 2.4
+                        ir -= tray_lo * 0.24 * st
+                        ig -= tray_lo * 0.24 * st
+                        ib -= tray_lo * 0.24 * st
+
+                # Right-side (POWER) recessed flat D-shaped tray pocket curving along right arc
+                if x >= 414.0 and y >= 32.0 and wall_d > 6.6:
+                    pp_sd = _poly_sdf(x, y, pwr_pocket_poly)
+                    if pp_sd < 2.2:
+                        if pp_sd < 0.0:
+                            # Gently recessed flat pocket floor
+                            ir -= 7.5
+                            ig -= 7.5
+                            ib -= 7.0
+                        # Crisp beveled step edge along inner pocket boundary
+                        if abs(pp_sd) < 1.5:
+                            e = 1.0 - abs(pp_sd) / 1.5
+                            # Sample normal toward pocket exterior
+                            dx_p = _poly_sdf(x + 0.3, y, pwr_pocket_poly) - pp_sd
+                            dy_p = _poly_sdf(x, y + 0.3, pwr_pocket_poly) - pp_sd
+                            gl = math.hypot(dx_p, dy_p)
+                            if gl > 1e-5:
+                                dot = (dx_p * lx_u + dy_p * ly_u) / gl
+                                delta = (tray_hi * 0.62 if dot < 0.0 else -tray_lo * 0.68) * abs(dot) * e
+                                ir += delta
+                                ig += delta
+                                ib += delta
+
+                # Stepped tray-cavity surround hugging the matte-black KSM-440 deck
+                if 280.0 <= x <= 442.0 and y >= 31.0 and wall_d > 6.8:
+                    well_sd = _poly_sdf(x, y, ksm_well_poly)
+                    if well_sd < 2.4:
+                        if well_sd < 0.0:
+                            # Subtle lower molded inner deck tray shelf
+                            ir -= 9.0
+                            ig -= 9.0
+                            ib -= 8.5
+                        if abs(well_sd) < 1.65:
+                            et = 1.0 - abs(well_sd) / 1.65
+                            dx_w = _poly_sdf(x + 0.3, y, ksm_well_poly) - well_sd
+                            dy_w = _poly_sdf(x, y + 0.3, ksm_well_poly) - well_sd
+                            gl = math.hypot(dx_w, dy_w)
+                            if gl > 1e-5:
+                                dot = (dx_w * lx_u + dy_w * ly_u) / gl
+                                d_bevel = (-tray_lo * 0.72 if dot > 0.0 else tray_hi * 0.74) * abs(dot) * et
+                                ir += d_bevel
+                                ig += d_bevel
+                                ib += d_bevel
+
+                # Embossed rectangular warning plate centered on the molded tray floor
+                # ("NEVER TOUCH THE LENS" region — faint recessed frame + 3 clean stippled lines)
+                if 332.0 <= x <= 388.0 and 23.0 <= y <= 34.0 and wall_d > 6.4:
+                    box_sd = _round_rect_sdf(x, y, warn_cx, warn_cy, warn_hw, warn_hh, 0.85)
+                    if abs(box_sd) < 0.9:
+                        bt = 1.0 - abs(box_sd) / 0.9
+                        # Recessed top/left inner edges darker, bottom/right lighter
+                        bx_rel = (x - warn_cx) / warn_hw
+                        by_rel = (y - warn_cy) / warn_hh
+                        top_left = (by_rel < -0.55) or (bx_rel < -0.82 and by_rel < 0.5)
+                        delta = -tray_lo * 0.66 if top_left else tray_hi * 0.64
+                        ir += delta * bt
+                        ig += delta * bt
+                        ib += delta * bt
+                    elif box_sd < 0.0:
+                        ir -= 3.8
+                        ig -= 3.8
+                        ib -= 3.8
+                        # Three ultra-subtle embossed micro-line hints (clean stipple, no gibberish)
+                        for ty_l, half_w in ((26.9, 17.5), (28.6, 13.5), (30.3, 19.5)):
+                            if abs(y - ty_l) < 0.38 and abs(x - warn_cx) < half_w:
+                                # Clean intermittent molded character-block rhythm
+                                block = 0.5 + 0.5 * math.sin(x * 2.9 + ty_l * 1.7)
+                                fine = 0.5 + 0.5 * math.cos(x * 6.7 - ty_l)
+                                stip = clamp(block * 0.72 + fine * 0.28, 0.0, 1.0)
+                                ir -= tray_lo * 0.30 * stip
+                                ig -= tray_lo * 0.30 * stip
+                                ib -= tray_lo * 0.30 * stip
+
+                # Tiny circular molded ejector-pin dimples (matching real PS1 photos)
+                for dx_c, dy_c, dr_c in dimples:
+                    dd = math.hypot(x - dx_c, y - dy_c)
+                    if dd < dr_c + 1.1:
+                        if dd < dr_c * 0.62:
+                            # Crisp recessed pin center pit
+                            pt = 1.0 - smoothstep(dr_c * 0.34, dr_c * 0.62, dd)
+                            ir -= tray_lo * 0.92 * pt
+                            ig -= tray_lo * 0.92 * pt
+                            ib -= tray_lo * 0.92 * pt
+                        elif dd < dr_c + 0.75:
+                            # Tiny circular raised lip catching overhead light
+                            ny_d = (y - dy_c) / max(dd, 1e-4)
+                            nx_d = (x - dx_c) / max(dd, 1e-4)
+                            dot = nx_d * lx_u + ny_d * ly_u
+                            lt = 1.0 - abs(dd - dr_c * 0.92) / 0.78
+                            lt = clamp(lt, 0.0, 1.0)
+                            delta = (tray_hi * 0.85 if dot < 0.0 else -tray_lo * 0.58) * lt
+                            ir += delta
+                            ig += delta
+                            ib += delta
+
+                # Authentic OPEN button lid-clamp release notch carved straight out
+                # of the grey circular tray wall (beside diagonal OPEN rib, left side).
+                if 259.5 <= x <= 281.5 and 46.5 <= y <= 58.5:
+                    # Raised molded boss wall framing the inner (right) side of the cutout
+                    if 273.5 <= x <= 280.0 and 47.0 <= y <= 58.5:
+                        boss_t = (1.0 - smoothstep(275.5, 280.0, x)) * smoothstep(47.0, 49.0, y)
+                        ir += tray_hi * 0.62 * boss_t
+                        ig += tray_hi * 0.62 * boss_t
+                        ib += tray_hi * 0.62 * boss_t
+
+                    # Squared-off rectangular notch carved straight out of the bay wall
+                    pkt_sd = _round_rect_sdf(x, y, 269.0, 54.0, 6.4, 5.5, 0.55)
+                    if pkt_sd < 1.2:
+                        pt = 1.0 - smoothstep(-0.25, 0.55, pkt_sd)
+                        # Deep dark latch housing cavity
+                        ir = ir * (1.0 - 0.92 * pt) + (mr * 0.48) * pt
+                        ig = ig * (1.0 - 0.92 * pt) + (mg * 0.48) * pt
+                        ib = ib * (1.0 - 0.92 * pt) + (mb * 0.48) * pt
+                        # Crisp squared edge wall bevel right around the cutout
+                        if 0.0 <= pkt_sd < 1.1:
+                            et = 1.0 - pkt_sd / 1.1
+                            if x > 273.2:
+                                ir += tray_hi * 0.80 * et
+                                ig += tray_hi * 0.80 * et
+                                ib += tray_hi * 0.80 * et
+                            elif y < 49.8:
+                                ir -= tray_lo * 0.65 * et
+                                ig -= tray_lo * 0.65 * et
+                                ib -= tray_lo * 0.65 * et
+
+                    # Light-grey spring-loaded square latch block/clip seated inside the notch
+                    # with a dark gap behind it (matches Photo 1 & Photo 2!).
+                    blk_sd = _round_rect_sdf(x, y, 270.4, 54.3, 3.1, 3.1, 0.42)
+                    if blk_sd < 0.7:
+                        bt = 1.0 - smoothstep(-0.25, 0.42, blk_sd)
+                        lr_b, lg_b, lb_b = latch_rgb
+                        # Slight top bevel face catching overhead light
+                        face_lit = 15.0 * clamp(1.0 - (y - 51.2) / 6.0, 0.0, 1.0)
+                        step_shadow = -26.0 if (y > 55.2 or x < 268.2) else 0.0
+                        # Dark recessed spring slot notch slicing across left face of the block
+                        slot_cut = 1.0 if (267.3 <= x <= 269.5 and 53.0 <= y <= 55.8) else 0.0
+                        cr = lr_b + face_lit + step_shadow - 78.0 * slot_cut + inner_grain * 0.3
+                        cg = lg_b + face_lit + step_shadow - 78.0 * slot_cut + inner_grain * 0.3
+                        cb = lb_b + face_lit + step_shadow - 78.0 * slot_cut + inner_grain * 0.3
+                        ir = ir * (1.0 - bt) + cr * bt
+                        ig = ig * (1.0 - bt) + cg * bt
+                        ib = ib * (1.0 - bt) + cb * bt
+
+                # ================================================================
+                # Iconic matte jet-black angled/hexagonal KSM-440 laser deck plate
+                # ================================================================
+                if 285.0 <= x <= 436.0 and y >= 34.0:
+                    ksm_sd = _poly_sdf(x, y, ksm_poly)
+                    if ksm_sd < 2.2:
+                        # Soft dark contact shadow tucked around the recessed black plate edge
+                        if ksm_sd >= 0.0:
+                            sh_t = (1.0 - smoothstep(0.0, 2.2, ksm_sd)) * tray_ao
+                            ir = ir * (1.0 - sh_t) + 6.0 * sh_t
+                            ig = ig * (1.0 - sh_t) + 6.0 * sh_t
+                            ib = ib * (1.0 - sh_t) + 8.0 * sh_t
+
+                        if ksm_sd < 0.65:
+                            kt = 1.0 - smoothstep(-0.35, 0.55, ksm_sd)
+                            # Fine matte black ABS micro-stipple (tighter than shell plastic)
+                            deck_tex = p_tex * 5.2
+                            # Subtle gentle light gradient across the flat black deck cover
+                            deck_grad = 5.5 * clamp(1.0 - (y - 36.8) / 24.0, 0.0, 1.0)
+                            kr = dr + deck_grad + deck_tex
+                            kg = dg + deck_grad + deck_tex
+                            kb = db + deck_grad + deck_tex
+
+                            # Crisp bevel highlight/shadow hugging the chamfered KSM-440 perimeter
+                            if ksm_sd > -1.75:
+                                bt_k = 1.0 - clamp(abs(ksm_sd + 0.55) / 1.2, 0.0, 1.0)
+                                dx_k = _poly_sdf(x + 0.3, y, ksm_poly) - ksm_sd
+                                dy_k = _poly_sdf(x, y + 0.3, ksm_poly) - ksm_sd
+                                gl_k = math.hypot(dx_k, dy_k)
+                                if gl_k > 1e-5:
+                                    dot_k = (dx_k * lx_u + dy_k * ly_u) / gl_k
+                                    # Outward normal pointing toward light -> crisp bevel catch
+                                    b_delta = (deck_hi * dot_k) if dot_k > 0.0 else (deck_lo * dot_k)
+                                    kr += b_delta * bt_k
+                                    kg += b_delta * bt_k
+                                    kb += b_delta * bt_k
+
+                            # Subtle molded panel crease line on the right solid cover section
+                            if 38.0 <= y <= 58.0 and abs(x - 389.0) < 1.0:
+                                ct_k = 1.0 - abs(x - 389.0) / 1.0
+                                if x < 389.0:
+                                    kr -= 8.0 * ct_k
+                                    kg -= 8.0 * ct_k
+                                    kb -= 8.0 * ct_k
+                                else:
+                                    kr += 6.5 * ct_k
+                                    kg += 6.5 * ct_k
+                                    kb += 6.5 * ct_k
+
+                            # Tiny recessed rectangular latch notch on the right front edge
+                            # (visible on the real KSM-440 cover facing the warning plate)
+                            if 394.0 <= x <= 403.0 and 38.2 <= y <= 41.2:
+                                r_sd = _round_rect_sdf(x, y, 398.5, 39.7, 3.6, 1.15, 0.35)
+                                if r_sd < 0.4:
+                                    rt_n = 1.0 - smoothstep(-0.2, 0.4, r_sd)
+                                    kr -= 10.0 * rt_n
+                                    kg -= 10.0 * rt_n
+                                    kb -= 10.0 * rt_n
+                                    if 0.0 <= r_sd < 0.4 and y > 40.2:
+                                        kr += 10.0 * rt_n
+                                        kg += 10.0 * rt_n
+                                        kb += 10.0 * rt_n
+
+                            # Exposed rectangular pickup slot cutout + copper flex ribbon
+                            if slot_x0 - 1.5 <= x <= slot_x1 + 1.5 and slot_y0 - 1.5 <= y <= slot_y1:
+                                scx = (slot_x0 + slot_x1) * 0.5
+                                scy = (slot_y0 + slot_y1) * 0.5
+                                shw = (slot_x1 - slot_x0) * 0.5
+                                shh = (slot_y1 - slot_y0) * 0.5
+                                sl_sd = _round_rect_sdf(x, y, scx, scy, shw, shh, 1.2)
+
+                                # Crisp cutout rim bevel right along the black plate opening
+                                if 0.0 <= sl_sd < 1.3:
+                                    et_s = 1.0 - sl_sd / 1.3
+                                    if y < slot_y0:
+                                        kr += deck_hi * 0.48 * et_s
+                                        kg += deck_hi * 0.48 * et_s
+                                        kb += deck_hi * 0.48 * et_s
+                                    else:
+                                        kr -= 8.0 * et_s
+                                        kg -= 8.0 * et_s
+                                        kb -= 8.0 * et_s
+
+                                if sl_sd < 0.45:
+                                    op_t = 1.0 - smoothstep(-0.25, 0.45, sl_sd)
+                                    # Recessed same-colour inner tray floor glimpsed through the slot
+                                    cav_sh = 0.58 + 0.14 * smoothstep(slot_y0, 58.0, y)
+                                    sr = tr * cav_sh + inner_grain * 0.45
+                                    sg = tg * cav_sh + inner_grain * 0.45
+                                    sb = tb_base * cav_sh + inner_grain * 0.45
+
+                                    # Warm muted copper-amber flex ribbon cable curving beneath/beside lens sled
+                                    if 311.0 <= x <= 333.5 and 49.6 <= y <= 58.5:
+                                        rib_cx, rib_cy = 327.0, 59.0
+                                        rib_r = math.hypot((x - rib_cx) * 0.85, (y - rib_cy) * 1.15)
+                                        if 4.0 <= rib_r <= 10.6:
+                                            edge_r = min(
+                                                smoothstep(4.0, 4.9, rib_r),
+                                                1.0 - smoothstep(9.7, 10.6, rib_r),
+                                            )
+                                            bend = clamp(1.0 - abs(rib_r - 7.3) / 3.3, 0.0, 1.0)
+                                            trace = 0.5 + 0.5 * math.sin(rib_r * 5.2)
+                                            fade_x = smoothstep(311.5, 317.5, x)
+                                            fold_hi = bend * (0.55 + 0.45 * smoothstep(57.5, 51.0, y))
+                                            rc_r = c_lo[0] + (c_mid[0] - c_lo[0]) * fade_x + (c_hi[0] - c_mid[0]) * fold_hi * 0.82
+                                            rc_g = c_lo[1] + (c_mid[1] - c_lo[1]) * fade_x + (c_hi[1] - c_mid[1]) * fold_hi * 0.82
+                                            rc_b = c_lo[2] + (c_mid[2] - c_lo[2]) * fade_x + (c_hi[2] - c_mid[2]) * fold_hi * 0.82
+                                            rc_r += trace * 7.0 * bend
+                                            rc_g += trace * 4.5 * bend
+                                            rc_b += trace * 2.0 * bend
+                                            sr = sr * (1.0 - edge_r) + rc_r * edge_r
+                                            sg = sg * (1.0 - edge_r) + rc_g * edge_r
+                                            sb = sb * (1.0 - edge_r) + rc_b * edge_r
+
+                                    # Cast shadow inside slot from overhanging top/left cutout walls
+                                    # (applied AFTER ribbon so ribbon tucks physically under the black cover!)
+                                    wall_sh = 1.0
+                                    wall_sh *= 0.48 + 0.52 * smoothstep(slot_y0, slot_y0 + 4.4, y)
+                                    wall_sh *= 0.66 + 0.34 * smoothstep(slot_x0, slot_x0 + 4.2, x)
+                                    sr *= wall_sh
+                                    sg *= wall_sh
+                                    sb *= wall_sh
+
+                                    # Dark cavity shadow tucked right beside the pickup sled housing
+                                    sled_sh = _round_rect_sdf(x, y, BAR_LENS_X, BAR_LENS_Y, 12.6, 8.8, 2.0)
+                                    if 0.0 <= sled_sh < 3.0:
+                                        sh_f = 1.0 - 0.60 * (1.0 - smoothstep(0.0, 3.0, sled_sh))
+                                        sr *= sh_f
+                                        sg *= sh_f
+                                        sb *= sh_f
+
+                                    kr = kr * (1.0 - op_t) + sr * op_t
+                                    kg = kg * (1.0 - op_t) + sg * op_t
+                                    kb = kb * (1.0 - op_t) + sb * op_t
+
+                            ir = ir * (1.0 - kt) + kr * kt
+                            ig = ig * (1.0 - kt) + kg * kt
+                            ib = ib * (1.0 - kt) + kb * kt
+
+                # ================================================================
+                # Partially-visible optical pickup sled & cyan-blue glass lens
+                # centered at EXACTLY (BAR_LENS_X, BAR_LENS_Y) = (340.0, 60.0)
+                # ================================================================
+                hx_d = abs(x - BAR_LENS_X) - 9.0
+                hy_d = abs(y - BAR_LENS_Y) - 6.6
+                head_sd = math.hypot(max(hx_d, 0.0), max(hy_d, 0.0)) + min(max(hx_d, hy_d), 0.0) - 1.8
+                if head_sd < 1.0:
+                    ht = 1.0 - smoothstep(-0.25, 0.65, head_sd)
+                    top_lit = 11.0 * clamp(1.0 - (y - (BAR_LENS_Y - 8.4)) / 9.5, 0.0, 1.0)
+                    hr, hg, hb = 18.0 + top_lit, 20.0 + top_lit, 24.0 + top_lit
+                    if abs(head_sd + 0.4) < 0.65:
+                        # Slim crisp bevel catch along top outer rim of pickup carriage
+                        hr += 18.0
+                        hg += 20.0
+                        hb += 24.0
+                    # Small brushed-metal retention bracket tabs flanking the lens barrel
+                    if abs(x - BAR_LENS_X) > 7.4 and y < BAR_LENS_Y - 2.6:
                         hr += 24.0
-                        hg += 28.0
-                        hb += 34.0
+                        hg += 26.0
+                        hb += 30.0
                     ir = ir * (1.0 - ht) + hr * ht
                     ig = ig * (1.0 - ht) + hg * ht
                     ib = ib * (1.0 - ht) + hb * ht
 
-                ld = math.hypot((x - BAR_LENS_X) / 5.8, (y - BAR_LENS_Y) / 5.8)
+                ld = math.hypot((x - BAR_LENS_X) / 5.7, (y - BAR_LENS_Y) / 5.7)
                 if ld < 1.38:
-                    ct = 1.0 - smoothstep(1.05, 1.32, ld)
+                    ct = 1.0 - smoothstep(1.04, 1.32, ld)
                     ir = ir * (1.0 - ct) + 14.0 * ct
-                    ig = ig * (1.0 - ct) + 18.0 * ct
-                    ib = ib * (1.0 - ct) + 24.0 * ct
-                    if 0.86 <= ld <= 1.15:
+                    ig = ig * (1.0 - ct) + 17.0 * ct
+                    ib = ib * (1.0 - ct) + 22.0 * ct
+                    if 0.85 <= ld <= 1.15:
                         rt = 1.0 - abs(ld - 1.0) / 0.16
-                        ir += 42.0 * rt
-                        ig += 56.0 * rt
-                        ib += 68.0 * rt
+                        ir += 44.0 * rt
+                        ig += 58.0 * rt
+                        ib += 70.0 * rt
                     if ld < 0.84:
                         gt = 1.0 - smoothstep(0.68, 0.84, ld)
                         glint = math.exp(-((x - (BAR_LENS_X - 1.6)) ** 2 + (y - (BAR_LENS_Y - 1.6)) ** 2) / 2.6)
-                        lr = 16.0 + 175.0 * glint
-                        lg = 74.0 + 170.0 * glint
-                        lb = 118.0 + 140.0 * glint
+                        # Inner optical iris glow so the cyan lens aligns cleanly with the laser beam
+                        core = math.exp(-ld * ld * 2.2)
+                        lr = 16.0 + 26.0 * core + 175.0 * glint
+                        lg = 74.0 + 82.0 * core + 168.0 * glint
+                        lb = 118.0 + 105.0 * core + 138.0 * glint
                         ir = ir * (1.0 - gt) + lr * gt
                         ig = ig * (1.0 - gt) + lg * gt
                         ib = ib * (1.0 - gt) + lb * gt

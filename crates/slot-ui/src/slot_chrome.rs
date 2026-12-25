@@ -338,8 +338,12 @@ impl SlotChrome<'_> {
                 });
             });
         }
-        draw_slot_front_with(self.slot_faces.map(|faces| faces.1),
-            if self.over { chrome } else { slot_alpha }, out);
+        // Open top-loading PS1 bay: the disc drops straight over the housing
+        // onto the exposed tray instead of sliding underneath a front lip.
+        if !is_psx {
+            draw_slot_front_with(self.slot_faces.map(|faces| faces.1),
+                if self.over { chrome } else { slot_alpha }, out);
+        }
         if self.game && opening && !self.over { out.push(Draw::Game); }
     }
 }
@@ -660,9 +664,12 @@ mod psx_bay_seating_tests {
     fn psx_disc_seats_concentrically_inside_open_bay() {
         let cart = dummy_cart(Platform::Psx);
         let mut out = Vec::new();
+        let disc = slot_gfx::TexId::from_raw(10);
+        let back = slot_gfx::TexId::from_raw(1);
+        let front = slot_gfx::TexId::from_raw(2);
         SlotChrome {
             cart: &cart,
-            face: None,
+            face: Some(disc),
             rest: 240.0,
             scale: 1.0,
             seat: 1.0,
@@ -671,15 +678,19 @@ mod psx_bay_seating_tests {
             screen: 0.0,
             game: false,
             over: true,
-            slot_faces: None,
+            slot_faces: Some((back, front)),
         }
         .draw(&mut out);
 
         let rect = out.iter().find_map(|d| match d {
-            Draw::Rect { y, h, .. } if (*h - 240.0).abs() < 0.5 => Some((*y, *h)),
+            Draw::Tex { tex, y, h, .. } if *tex == disc => Some((*y, *h)),
             _ => None,
-        }).expect("seated PSX disc draw rect");
+        }).expect("seated PSX disc draw");
         assert!((rect.0 + rect.1 * 0.5 - PSX_BAY_CY).abs() < 0.5);
+        assert!(
+            !out.iter().any(|d| matches!(d, Draw::Tex { tex, .. } if *tex == front)),
+            "PSX open bay must not draw slot_front over the disc"
+        );
     }
 
     #[test]
