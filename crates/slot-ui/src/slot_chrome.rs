@@ -79,6 +79,9 @@ pub fn recess() -> [f32; 4] {
 const LIP_Y: f32 = BAND_Y;
 
 const SEATED_Y: f32 = BAY_Y + 4.0;
+// Top-down open PSX CD bay (tools/psx-mould/make.py BAR_BAY_CY = 152.0):
+// discs glide concentrically down into the circular bay opening off the bottom edge.
+const PSX_BAY_CY: f32 = BAND_Y + 152.0;
 
 fn catch_at(foot: f32, seated_foot: f32) -> f32 {
     (LIP_Y - foot) / (seated_foot - foot)
@@ -260,9 +263,14 @@ impl SlotChrome<'_> {
         let (w0, h0) = (cw * scale, ch * scale);
         let (sw, sh) = seated_box_for(self.cart);
         let (sw, sh) = (sw as f32, sh as f32);
-        let (foot0, seated_foot) = (crate::shelf::body_foot_y(crate::cart::body_of(self.cart)), SEATED_Y + sh);
+        let is_psx = crate::cart::body_of(self.cart) == crate::cart::Body::Home(crate::home::HomeMould::Psx);
+        let (foot0, seated_foot) = if is_psx {
+            (crate::shelf::body_foot_y(crate::cart::body_of(self.cart)), PSX_BAY_CY + sh / 2.0)
+        } else {
+            (crate::shelf::body_foot_y(crate::cart::body_of(self.cart)), SEATED_Y + sh)
+        };
         let catch = catch_at(foot0, seated_foot);
-        let travel = travel(seat, catch);
+        let travel = if is_psx { ease(seat) } else { travel(seat, catch) };
         let k = (travel / catch).min(1.0);
         let (cw, ch) = (w0 + (sw - w0) * k, h0 + (sh - h0) * k);
         let centre = self.rest + w0 / 2.0;
@@ -627,5 +635,76 @@ mod bar_shadow_tests {
         let gba = bar_shadow_bands_for(original.palette(6));
         let nes = bar_shadow_bands_for(original.palette(1));
         assert!(gba[0].1[3] < nes[0].1[3]);
+    }
+}
+
+#[cfg(test)]
+mod psx_bay_seating_tests {
+    use super::*;
+    use slot_store::{Cart, Platform};
+
+    fn dummy_cart(platform: Platform) -> Cart {
+        Cart {
+            stem: "game".into(),
+            rom: std::path::PathBuf::from("game.bin"),
+            label: None,
+            title: "Test".into(),
+            code: String::new(),
+            platform,
+            shell: None,
+            battery: false,
+        }
+    }
+
+    #[test]
+    fn psx_disc_seats_concentrically_inside_open_bay() {
+        let cart = dummy_cart(Platform::Psx);
+        let mut out = Vec::new();
+        SlotChrome {
+            cart: &cart,
+            face: None,
+            rest: 240.0,
+            scale: 1.0,
+            seat: 1.0,
+            alert: None,
+            dim: 0.0,
+            screen: 0.0,
+            game: false,
+            over: true,
+            slot_faces: None,
+        }
+        .draw(&mut out);
+
+        let rect = out.iter().find_map(|d| match d {
+            Draw::Rect { y, h, .. } if (*h - 240.0).abs() < 0.5 => Some((*y, *h)),
+            _ => None,
+        }).expect("seated PSX disc draw rect");
+        assert!((rect.0 + rect.1 * 0.5 - PSX_BAY_CY).abs() < 0.5);
+    }
+
+    #[test]
+    fn cartridge_seating_depth_stays_unchanged() {
+        let cart = dummy_cart(Platform::Gba);
+        let mut out = Vec::new();
+        SlotChrome {
+            cart: &cart,
+            face: None,
+            rest: 240.0,
+            scale: 1.0,
+            seat: 1.0,
+            alert: None,
+            dim: 0.0,
+            screen: 0.0,
+            game: false,
+            over: true,
+            slot_faces: None,
+        }
+        .draw(&mut out);
+
+        let top = out.iter().find_map(|d| match d {
+            Draw::Rect { y, w, .. } if (*w - SEATED_W as f32).abs() < 0.5 => Some(*y),
+            _ => None,
+        }).expect("seated GBA cart draw rect");
+        assert!((top - SEATED_Y).abs() < 0.5);
     }
 }
