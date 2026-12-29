@@ -61,15 +61,25 @@ internal fun MainActivity.giveRommLabels(json: String) {
     val psxWithoutLabel = entries.filter {
         it.platform == Systems.PSX && it.uri !in copied && !CartLabelPaths.file(filesDir, it.uri).exists()
     }
-    if (psxWithoutLabel.isNotEmpty()) {
-        val cachedPsx = Romm.cachedLibrary(this)?.first?.filter { it.platform == Systems.PSX }.orEmpty()
+    if (psxWithoutLabel.isNotEmpty() &&
+        !Romm.labelDir(this).list { _, name -> name.startsWith("PSX-") }.isNullOrEmpty()
+    ) {
+        val cachedPsx = Romm.cachedLibrary(this)?.first?.filter { game ->
+            game.platform == Systems.PSX && Romm.labelFile(this, game).let { it.isFile && it.length() > 8 }
+        }.orEmpty()
         if (cachedPsx.isNotEmpty()) {
+            val byName = HashMap<String, Romm.Game>(cachedPsx.size * 2)
+            for (game in cachedPsx) {
+                byName.putIfAbsent(Romm.storedName(game.file).lowercase(java.util.Locale.ROOT), game)
+                val stem = game.file.substringBeforeLast('.').lowercase(java.util.Locale.ROOT)
+                if (stem.isNotEmpty()) byName.putIfAbsent(stem, game)
+            }
             var applied = 0
             for (entry in psxWithoutLabel) {
-                val game = Romm.matchingCachedGame(entry.platform, entry.filename, entry.title, cachedPsx) {
-                    val f = Romm.labelFile(this, it)
-                    f.isFile && f.length() > 8
-                } ?: continue
+                val game = byName[entry.filename.lowercase(java.util.Locale.ROOT)]
+                    ?: byName[entry.filename.substringBeforeLast('.').lowercase(java.util.Locale.ROOT)]
+                    ?: Romm.matchingCachedGame(entry.platform, entry.filename, entry.title, cachedPsx) { true }
+                    ?: continue
                 if (copyRommLabel(entry.uri, Romm.labelFile(this, game))) applied++
             }
             if (applied > 0) SlotLog.i(TAG, "RomM: applied $applied cached PSX disc label(s)")

@@ -227,9 +227,10 @@ internal object Romm {
             if (auth != null) setRequestProperty("Authorization", auth)
         }
 
-    internal fun read(input: InputStream?, limit: Int): ByteArray {
+    internal fun read(input: InputStream?, limit: Int, hintBytes: Int = 0): ByteArray {
         if (input == null) return ByteArray(0)
-        val out = ByteArrayOutputStream()
+        val initial = hintBytes.coerceIn(0, limit).takeIf { it > 0 } ?: 8192
+        val out = ByteArrayOutputStream(initial)
         input.use {
             val buffer = ByteArray(32 * 1024)
             while (true) {

@@ -52,7 +52,7 @@ internal fun Romm.fetchLabel(context: Context, game: Game): Boolean {
         if (!failed) break
     }
     var rommMiss = false
-    if (png == null) {
+    if (png == null && game.platform == Systems.PSX) {
         when (val physical = fetchPhysicalArt(context, game)) {
             is PhysicalArt.Found -> png = physical.png
             PhysicalArt.Missing -> rommMiss = true

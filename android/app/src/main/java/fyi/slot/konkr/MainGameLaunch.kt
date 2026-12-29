@@ -126,16 +126,17 @@ internal fun MainActivity.loadGameFromSaf(rawUri: String) {
             val target: File = if (isPsxMulti) {
                 val discDir = File(dir, digest)
                 PsxDiscCache.trim(dir, discDir)
-                val staged = stagePsxMultiDisc(this@loadGameFromSaf, source, dir, digest, name)
+                val (staged, wroteAny) = stagePsxMultiDisc(this@loadGameFromSaf, source, dir, digest, name)
                 RomWarmCache.launching.compareAndSet(rawUri, null)
                 RomWarmCache.played(discDir)
                 RomWarmCache.played(staged)
-                PsxDiscCache.trim(dir, discDir)
+                if (wroteAny) PsxDiscCache.trim(dir, discDir)
                 staged
             } else if (isPsx) {
                 val single = File(dir, "$digest.$ext")
                 PsxDiscCache.trim(dir, single)
                 val sourceSize = querySafSize(this@loadGameFromSaf, source)
+                var wrote = false
                 if (!single.isFile || single.length() < Systems.minRomBytes(ext) ||
                     (sourceSize > 0L && single.length() != sourceSize)) {
                     val temp = File(dir, "$digest.tmp")
@@ -144,11 +145,12 @@ internal fun MainActivity.loadGameFromSaf(rawUri: String) {
                             streamToFile(input, temp, RomSource.maxRomBytes(ext), Systems.minRomBytes(ext))
                         } ?: error("Cannot read this disc")
                         check(temp.renameTo(single)) { "Cannot cache disc" }
+                        wrote = true
                     } finally { temp.delete() }
                 }
                 RomWarmCache.launching.compareAndSet(rawUri, null)
                 RomWarmCache.played(single)
-                PsxDiscCache.trim(dir, single)
+                if (wrote) PsxDiscCache.trim(dir, single)
                 single
             } else {
                 val cart = File(dir, "$digest.$ext")
@@ -465,7 +467,7 @@ internal fun MainActivity.loadGameFromSaf(rawUri: String) {
  *  multi-file .cue/.m3u folders under cacheDir/rom-cache/. */
 internal object PsxDiscCache {
     internal const val MAX_CACHE_BYTES: Long = 4L * 1024 * 1024 * 1024
-    private val SINGLE_DISC = Regex("[a-f0-9]{64}\\.(chd|pbp|iso|cue|m3u)")
+    private val SINGLE_DISC = Regex("[a-f0-9]{64}\\.(chd|pbp|iso)")
     private val MULTI_DISC_DIR = Regex("[a-f0-9]{64}")
     private val ORPHAN_TMP = Regex("[a-f0-9]{64}\\.tmp")
 
@@ -569,11 +571,6 @@ private fun querySafSize(context: Context, uri: Uri): Long = try {
     } ?: -1L
 } catch (_: Exception) { -1L }
 
-private fun querySafDisplayName(context: Context, uri: Uri): String? = try {
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
-    }
-} catch (_: Exception) { null }
 
 private fun streamToFile(input: java.io.InputStream, target: File, maxBytes: Long, minBytes: Int) {
     target.outputStream().buffered().use { output ->
@@ -660,25 +657,50 @@ private fun resolveSafChild(
     return DocumentsContract.buildDocumentUriUsingTree(treeUri, match.id) to match.size
 }
 
+private fun querySafMeta(context: Context, uri: Uri): Pair<String?, Long> = try {
+    val cols = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+    context.contentResolver.query(uri, cols, null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            val name = if (!c.isNull(0)) c.getString(0) else null
+            val size = if (!c.isNull(1)) c.getLong(1) else -1L
+            name to size
+        } else null to -1L
+    } ?: (null to -1L)
+} catch (_: Exception) { null to -1L }
+
+private fun readBoundedText(file: File, limit: Int): String = file.inputStream().use { input ->
+    val buf = ByteArray(limit)
+    var n = 0
+    while (n < buf.size) {
+        val read = input.read(buf, n, buf.size - n)
+        if (read <= 0) break
+        n += read
+    }
+    String(buf, 0, n, Charsets.UTF_8)
+}
+
 /** Stages a multi-file PlayStation 1 .cue or .m3u and every referenced sibling
- *  disc/track into cacheDir/rom-cache/<digest>/ preserving exact relative names. */
+ *  disc/track into cacheDir/rom-cache/<digest>/ preserving exact relative names.
+ *  Returns `(primaryFile, wroteAny)`. */
 private fun stagePsxMultiDisc(
     context: Context,
     source: Uri,
     romCacheDir: File,
     digest: String,
     fallbackName: String,
-): File {
+): Pair<File, Boolean> {
     val authority = source.authority ?: error("Invalid disc URI")
     val treeId = DocumentsContract.getTreeDocumentId(source)
     val treeUri = DocumentsContract.buildTreeDocumentUri(authority, treeId)
     val parentId = safParentDirectoryId(context, source)
         ?: error("Cannot locate disc folder")
-    val entryName = querySafDisplayName(context, source)
+    val (queriedName, entrySize) = querySafMeta(context, source)
+    val entryName = queriedName
         ?.takeIf { it.isNotBlank() && '/' !in it && '\\' !in it }
         ?: fallbackName
-    val entrySize = querySafSize(context, source)
-    val discDir = File(romCacheDir, digest).apply { mkdirs() }
+    val discDir = File(romCacheDir, digest)
+    val createdNewDir = !discDir.exists()
+    discDir.mkdirs()
     val canonicalRoot = discDir.canonicalPath + File.separator
 
     val queue = ArrayDeque<PendingPsxFile>()
@@ -690,6 +712,7 @@ private fun stagePsxMultiDisc(
     visited.add(entryName.lowercase(Locale.ROOT))
 
     var totalStaged = 0L
+    var wroteAny = false
     try {
         while (queue.isNotEmpty()) {
             val item = queue.removeFirst()
@@ -712,6 +735,7 @@ private fun stagePsxMultiDisc(
                         streamToFile(input, temp, RomSource.MAX_PSX_BYTES, minBytes)
                     } ?: error("Cannot read disc file: ${item.relPath}")
                     check(temp.renameTo(dest)) { "Cannot cache disc file: ${item.relPath}" }
+                    if (!isTextDescriptor) wroteAny = true
                 } finally { temp.delete() }
             }
             stagedFiles.add(dest.canonicalFile)
@@ -719,32 +743,8 @@ private fun stagePsxMultiDisc(
             require(totalStaged <= RomSource.MAX_PSX_BYTES) { "Multi-disc set exceeds 4 GiB" }
 
             val refs = when (itemExt) {
-                "m3u" -> {
-                    val text = dest.inputStream().use { input ->
-                        val buf = ByteArray(RomLibrary.MAX_PLAYLIST_BYTES)
-                        var n = 0
-                        while (n < buf.size) {
-                            val read = input.read(buf, n, buf.size - n)
-                            if (read <= 0) break
-                            n += read
-                        }
-                        String(buf, 0, n, Charsets.UTF_8)
-                    }
-                    RomLibrary.parseM3uEntries(text)
-                }
-                "cue" -> {
-                    val text = dest.inputStream().use { input ->
-                        val buf = ByteArray(RomLibrary.MAX_PLAYLIST_BYTES)
-                        var n = 0
-                        while (n < buf.size) {
-                            val read = input.read(buf, n, buf.size - n)
-                            if (read <= 0) break
-                            n += read
-                        }
-                        String(buf, 0, n, Charsets.UTF_8)
-                    }
-                    RomLibrary.parseCueFiles(text)
-                }
+                "m3u" -> RomLibrary.parseM3uEntries(readBoundedText(dest, RomLibrary.MAX_PLAYLIST_BYTES))
+                "cue" -> RomLibrary.parseCueFiles(readBoundedText(dest, RomLibrary.MAX_PLAYLIST_BYTES))
                 else -> emptyList()
             }
             val baseDir = item.relPath.substringBeforeLast('/', "")
@@ -758,9 +758,11 @@ private fun stagePsxMultiDisc(
             }
         }
         PsxDiscCache.pruneUnreferenced(discDir, stagedFiles)
-    } catch (error: Throwable) {
-        discDir.deleteRecursively()
+    } catch (error: Exception) {
+        // Only wipe discDir if we created it fresh during this attempt; never
+        // discard an already-staged multi-GB folder on a transient SAF error.
+        if (createdNewDir) discDir.deleteRecursively()
         throw error
     }
-    return File(discDir, entryName)
+    return File(discDir, entryName) to wroteAny
 }

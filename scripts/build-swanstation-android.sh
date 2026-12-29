@@ -69,7 +69,9 @@ cmake -S "$SRC" -B "$BUILD" ${CMAKE_GEN[@]+"${CMAKE_GEN[@]}"} \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_LIBRETRO_CORE=ON \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+  -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -ffunction-sections -fdata-sections -fvisibility=hidden" \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -ffunction-sections -fdata-sections -fvisibility=hidden -fvisibility-inlines-hidden" \
+  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL"
 JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 cmake --build "$BUILD" --target swanstation_libretro -j "$JOBS"
 # src/libretro/CMakeLists.txt sets PREFIX "" and OUTPUT_NAME "swanstation_libretro_android" on Android.

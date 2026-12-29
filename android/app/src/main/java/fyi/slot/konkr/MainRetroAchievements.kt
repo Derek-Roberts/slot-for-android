@@ -23,12 +23,13 @@ internal fun MainActivity.startRaSmartCache() {
                 val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
                 if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true)
                     return@execute
-                RaSmartCache.psxHasher = { ctx, uri, filename ->
-                    val ext = filename.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+                val psxHasher: (Context, android.net.Uri, String) -> String? = { ctx, uri, filename ->
+                    val cleanName = filename.substringAfterLast('/').substringAfterLast(':')
+                    val ext = cleanName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
                     val romDir = java.io.File(ctx.cacheDir, "rom-cache")
                     val digest = GameKeys.digest(uri.toString())
                     val staged = when (ext) {
-                        "cue", "m3u" -> java.io.File(java.io.File(romDir, digest), filename.substringAfterLast('/'))
+                        "cue", "m3u" -> java.io.File(java.io.File(romDir, digest), cleanName)
                             .takeIf { it.isFile }
                         "chd", "pbp", "iso" -> java.io.File(romDir, "$digest.$ext").takeIf { it.isFile }
                         else -> null
@@ -60,7 +61,8 @@ internal fun MainActivity.startRaSmartCache() {
                         if (Thread.currentThread().isInterrupted)
                             throw InterruptedException()
                     },
-                    submit = { hash, console -> nativeRaPrefetchHash(hash, console) })
+                    submit = { hash, console -> nativeRaPrefetchHash(hash, console) },
+                    psxHasher = psxHasher)
             } catch (_: Exception) {
                 SlotLog.w(TAG, "RA Smart Cache indexing postponed")
             } finally {

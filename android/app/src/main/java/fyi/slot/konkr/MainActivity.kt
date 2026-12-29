@@ -545,20 +545,27 @@ open class MainActivity : Activity() {
     internal val hats = HashMap<Int, IntArray>()
     // Per-device fusion of analog L2/R2 trigger axes with digital L2/R2 keys.
     internal val analogTriggers = AnalogTriggers()
+    // Cached per-device motion-axis capability bitmasks (invalidated on hotplug/change).
+    internal val deviceAxisMasks = android.util.SparseIntArray()
     // Last normalized analog stick axes [lx, ly, rx, ry] sent per device.
-    internal val lastSticks = HashMap<Int, FloatArray>()
+    internal val lastSticks = android.util.SparseArray<FloatArray>()
     // Controllers last sent to slot. (nativeControllers), by device id.
     internal val knownControllers = HashSet<Int>()
     internal val controllerListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = pushControllers()
         override fun onInputDeviceRemoved(deviceId: Int) {
             analogTriggers.removeDevice(deviceId)
-            if (lastSticks.remove(deviceId) != null) {
+            deviceAxisMasks.delete(deviceId)
+            if (lastSticks.indexOfKey(deviceId) >= 0) {
+                lastSticks.remove(deviceId)
                 nativePadSticks(deviceId, 0f, 0f, 0f, 0f)
             }
             pushControllers()
         }
-        override fun onInputDeviceChanged(deviceId: Int) = pushControllers()
+        override fun onInputDeviceChanged(deviceId: Int) {
+            deviceAxisMasks.delete(deviceId)
+            pushControllers()
+        }
     }
     internal var stickForwarded = false
     @Volatile internal var latestVsyncFrameNs = 0L
@@ -1867,6 +1874,7 @@ open class MainActivity : Activity() {
         // The final SRAM write above can enqueue a RetroArch/Sync export.
         drainPendingSaveFlush()
         analogTriggers.reset()
+        deviceAxisMasks.clear()
         lastSticks.clear()
         nativeResetInput()
     }

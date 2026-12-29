@@ -20,6 +20,8 @@ import java.util.zip.ZipFile
 
 private const val MAX_PSX_ARCHIVE_ENTRIES = 512
 private val PLAYABLE_PSX_EXTENSIONS = Systems.row(Systems.PSX)?.extensions?.toSet().orEmpty()
+private val SINGLE_DISC_PSX_EXTENSIONS = setOf("chd", "pbp", "iso")
+private val PSX_PRIMARY_PRIORITY = listOf("m3u", "cue", "chd", "pbp", "iso")
 
 /** The folder for a game's system in the ROM folder: an existing one by
  *  any of its usual names, else made with ES-DE's. The ROM folder itself
@@ -50,12 +52,24 @@ internal fun Romm.systemFolder(context: Context, tree: Uri, game: Game): Pair<Ur
         ?: throw IOException("Couldn't make the ${wanted.first()} folder")) to wanted.first()
 }
 
-internal fun Romm.childNamed(context: Context, tree: Uri, folder: Uri, name: String): Uri? {
+private fun Romm.findChild(
+    context: Context,
+    tree: Uri,
+    folder: Uri,
+    name: String,
+    wantDir: Boolean?,
+): Uri? {
     val id = DocumentsContract.getDocumentId(folder)
     val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-    context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-        DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+    val cols = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+    )
+    context.contentResolver.query(children, cols, null, null, null)?.use {
         while (it.moveToNext()) {
+            val isDir = it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR
+            if (wantDir != null && isDir != wantDir) continue
             if (it.getString(1).equals(name, ignoreCase = true)) {
                 return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
             }
@@ -64,37 +78,14 @@ internal fun Romm.childNamed(context: Context, tree: Uri, folder: Uri, name: Str
     return null
 }
 
-private fun Romm.childDirNamed(context: Context, tree: Uri, folder: Uri, name: String): Uri? {
-    val id = DocumentsContract.getDocumentId(folder)
-    val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-    context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-        DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
-        null, null, null)?.use {
-        while (it.moveToNext()) {
-            if (it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR &&
-                it.getString(1).equals(name, ignoreCase = true)) {
-                return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
-            }
-        }
-    }
-    return null
-}
+internal fun Romm.childNamed(context: Context, tree: Uri, folder: Uri, name: String): Uri? =
+    findChild(context, tree, folder, name, null)
 
-private fun Romm.childFileNamed(context: Context, tree: Uri, folder: Uri, name: String): Uri? {
-    val id = DocumentsContract.getDocumentId(folder)
-    val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-    context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-        DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
-        null, null, null)?.use {
-        while (it.moveToNext()) {
-            if (it.getString(2) != DocumentsContract.Document.MIME_TYPE_DIR &&
-                it.getString(1).equals(name, ignoreCase = true)) {
-                return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
-            }
-        }
-    }
-    return null
-}
+private fun Romm.childDirNamed(context: Context, tree: Uri, folder: Uri, name: String): Uri? =
+    findChild(context, tree, folder, name, true)
+
+private fun Romm.childFileNamed(context: Context, tree: Uri, folder: Uri, name: String): Uri? =
+    findChild(context, tree, folder, name, false)
 
 /** True when a PlayStation 1 game should be downloaded and unpacked as an
  *  archive into `psx/<stem>/`: multi-file entries, `.zip` files, or
@@ -135,32 +126,25 @@ internal fun Romm.psxArchiveContentPaths(game: Game): List<String> {
     }
 }
 
-private fun Romm.isZipFile(file: File): Boolean = try {
-    if (!file.isFile || file.length() < 4L) false else file.inputStream().use { input ->
-        val head = ByteArray(4)
-        var read = 0
-        while (read < head.size) {
-            val n = input.read(head, read, head.size - read)
-            if (n < 0) break
-            read += n
-        }
-        isZipHeader(head, read)
+private fun Romm.hasZipMagic(input: InputStream): Boolean {
+    val head = ByteArray(4)
+    var read = 0
+    while (read < head.size) {
+        val n = input.read(head, read, head.size - read)
+        if (n < 0) break
+        read += n
     }
+    return isZipHeader(head, read)
+}
+
+private fun Romm.isZipFile(file: File): Boolean = try {
+    file.isFile && file.length() >= 4L && file.inputStream().use { hasZipMagic(it) }
 } catch (_: Exception) {
     false
 }
 
 private fun Romm.isZipDocument(context: Context, uri: Uri): Boolean = try {
-    context.contentResolver.openInputStream(uri)?.use { input ->
-        val head = ByteArray(4)
-        var read = 0
-        while (read < head.size) {
-            val n = input.read(head, read, head.size - read)
-            if (n < 0) break
-            read += n
-        }
-        isZipHeader(head, read)
-    } ?: false
+    context.contentResolver.openInputStream(uri)?.use { hasZipMagic(it) } ?: false
 } catch (_: Exception) {
     false
 }
@@ -207,7 +191,7 @@ internal fun Romm.autoM3uContent(relativePaths: List<String>): String? {
     val cues = relativePaths.filter { it.endsWith(".cue", ignoreCase = true) }
     val discs = if (cues.isNotEmpty()) cues else relativePaths.filter { path ->
         val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        ext in setOf("chd", "pbp", "iso")
+        ext in SINGLE_DISC_PSX_EXTENSIONS
     }
     if (discs.size < 2) return null
     return discs.sortedBy { it.lowercase(Locale.ROOT) }.joinToString("\n", postfix = "\n")
@@ -215,8 +199,7 @@ internal fun Romm.autoM3uContent(relativePaths: List<String>): String? {
 
 /** Picks the primary launchable PlayStation file from an extracted archive. */
 internal fun Romm.selectPrimaryPsxFile(relativePaths: List<String>): String? {
-    val priority = listOf("m3u", "cue", "chd", "pbp", "iso")
-    for (wanted in priority) {
+    for (wanted in PSX_PRIMARY_PRIORITY) {
         val matches = relativePaths.filter {
             it.substringAfterLast('.', "").lowercase(Locale.ROOT) == wanted
         }
@@ -282,6 +265,7 @@ internal fun Romm.download(context: Context, tree: Uri, game: Game, progress: (L
                     connection.getHeaderField("Content-Disposition"),
                 ) || isZipHeader(head, read)
             ) {
+                sweepOrphanPsxTempZips(context)
                 val tempZip = File(context.cacheDir, "romm-psx-${game.id}.zip.part")
                 try {
                     tempZip.parentFile?.mkdirs()
@@ -294,34 +278,14 @@ internal fun Romm.download(context: Context, tree: Uri, game: Game, progress: (L
                     tempZip.delete()
                 }
             }
-            val part = DocumentsContract.createDocument(context.contentResolver, folder,
-                "application/octet-stream", game.file + ".part") ?: throw IOException("Couldn't write the ROM")
-            var whole = false
-            try {
-                (context.contentResolver.openOutputStream(part, "w") ?: throw IOException("Couldn't write the ROM")).use { out ->
-                    copy(peek, out, total, progress)
-                }
-                whole = true
-            } finally {
-                if (!whole) try { DocumentsContract.deleteDocument(context.contentResolver, part) } catch (_: Exception) {}
+            val file = writeSafPartFile(context, folder, game.file) { out ->
+                copy(peek, out, total, progress)
             }
-            val file = DocumentsContract.renameDocument(context.contentResolver, part, game.file)
-                ?: throw IOException("Couldn't name the ROM")
             return RomLibrary.SavedFile(file, folderName)
         }
-        val part = DocumentsContract.createDocument(context.contentResolver, folder,
-            "application/octet-stream", game.file + ".part") ?: throw IOException("Couldn't write the ROM")
-        var whole = false
-        try {
-            (context.contentResolver.openOutputStream(part, "w") ?: throw IOException("Couldn't write the ROM")).use { out ->
-                copy(connection.inputStream, out, total, progress)
-            }
-            whole = true
-        } finally {
-            if (!whole) try { DocumentsContract.deleteDocument(context.contentResolver, part) } catch (_: Exception) {}
+        val file = writeSafPartFile(context, folder, game.file) { out ->
+            copy(connection.inputStream, out, total, progress)
         }
-        val file = DocumentsContract.renameDocument(context.contentResolver, part, game.file)
-            ?: throw IOException("Couldn't name the ROM")
         return RomLibrary.SavedFile(file, folderName)
     } finally {
         connection.disconnect()
@@ -391,7 +355,17 @@ private fun Romm.downloadPsxArchive(
             }
         }
         selectPrimaryPsxFile(existingFiles.keys.toList())?.let { primary ->
-            return RomLibrary.SavedFile(existingFiles.getValue(primary), stem)
+            val pExt = primary.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val complete = if (pExt == "cue" || pExt == "m3u") {
+                val hasSubdirOrTrack = existingFiles.keys.any { k ->
+                    val ext = k.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    ext in setOf("bin", "img", "iso", "chd", "pbp")
+                }
+                hasSubdirOrTrack
+            } else true
+            if (complete) {
+                return RomLibrary.SavedFile(existingFiles.getValue(primary), stem)
+            }
         }
     }
 
@@ -402,6 +376,8 @@ private fun Romm.downloadPsxArchive(
     val rawName = rawEntry?.first
     val rawUri = rawEntry?.second
 
+    // Sweep any stale orphan temp ZIP left behind by a killed download.
+    sweepOrphanPsxTempZips(context)
     val tempZip = File(context.cacheDir, "romm-psx-${game.id}.zip.part")
     try {
         // Heal an already-downloaded raw ZIP (e.g. from older versions that
@@ -498,20 +474,52 @@ private fun Romm.unpackPsxTempZip(
             rawToDelete = renamedRawUri
         }
 
+        var createdGameDir = false
+        var gameDirRef: Uri? = null
         try {
-            val gameDir = childDirNamed(context, tree, systemDir, stem)
+            val existingGameDir = childDirNamed(context, tree, systemDir, stem)
+            val gameDir = existingGameDir
                 ?: DocumentsContract.createDocument(resolver, systemDir, DocumentsContract.Document.MIME_TYPE_DIR, stem)
+                    ?.also { createdGameDir = true }
                 ?: throw IOException("Couldn't make the $stem folder")
+            gameDirRef = gameDir
 
             val dirCache = HashMap<String, Uri>()
             dirCache[""] = gameDir
+            val childrenCache = HashMap<Uri, MutableMap<String, Uri>>()
+            fun childrenOf(dir: Uri): MutableMap<String, Uri> = childrenCache.getOrPut(dir) {
+                val map = HashMap<String, Uri>()
+                val id = DocumentsContract.getDocumentId(dir)
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+                resolver.query(children, arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                ), null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val cid = c.getString(0) ?: continue
+                        val cname = c.getString(1) ?: continue
+                        map[cname.lowercase(Locale.ROOT)] = DocumentsContract.buildDocumentUriUsingTree(tree, cid)
+                    }
+                }
+                map
+            }
+            fun replaceExisting(dir: Uri, name: String) {
+                val map = childrenOf(dir)
+                for (existing in listOf(name, "$name.part")) {
+                    val key = existing.lowercase(Locale.ROOT)
+                    map.remove(key)?.let { DocumentsContract.deleteDocument(resolver, it) }
+                }
+            }
             fun ensureDir(relDir: String): Uri {
                 dirCache[relDir]?.let { return it }
                 val parentRel = relDir.substringBeforeLast('/', "")
                 val name = relDir.substringAfterLast('/')
                 val parent = ensureDir(parentRel)
-                val created = childDirNamed(context, tree, parent, name)
+                val map = childrenOf(parent)
+                val key = name.lowercase(Locale.ROOT)
+                val created = map[key]
                     ?: DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name)
+                        ?.also { map[key] = it }
                     ?: throw IOException("Couldn't make the $name folder")
                 dirCache[relDir] = created
                 return created
@@ -525,36 +533,22 @@ private fun Romm.unpackPsxTempZip(
                 val relDir = if (rawDir.isEmpty()) "" else rawDir.split('/').joinToString("/") { storedName(it) }
                 val fileName = storedName(relPath.substringAfterLast('/'))
                 val targetDir = ensureDir(relDir)
-                for (existing in setOf(fileName, "$fileName.part")) {
-                    childNamed(context, tree, targetDir, existing)?.let {
-                        DocumentsContract.deleteDocument(resolver, it)
-                    }
-                }
-                val part = DocumentsContract.createDocument(resolver, targetDir,
-                    "application/octet-stream", "$fileName.part")
-                    ?: throw IOException("Couldn't write $fileName")
-                var whole = false
-                try {
-                    (resolver.openOutputStream(part, "w") ?: throw IOException("Couldn't write $fileName")).use { out ->
-                        zip.getInputStream(entry).use { input ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                totalUnpacked += n
-                                if (totalUnpacked > RomSource.MAX_PSX_BYTES) {
-                                    throw IOException("Archive exceeds 4 GiB uncompressed")
-                                }
-                                out.write(buffer, 0, n)
+                replaceExisting(targetDir, fileName)
+                val finalUri = writeSafPartFile(context, targetDir, fileName) { out ->
+                    zip.getInputStream(entry).use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            totalUnpacked += n
+                            if (totalUnpacked > RomSource.MAX_PSX_BYTES) {
+                                throw IOException("Archive exceeds 4 GiB uncompressed")
                             }
+                            out.write(buffer, 0, n)
                         }
                     }
-                    whole = true
-                } finally {
-                    if (!whole) try { DocumentsContract.deleteDocument(resolver, part) } catch (_: Exception) {}
                 }
-                val finalUri = DocumentsContract.renameDocument(resolver, part, fileName)
-                    ?: throw IOException("Couldn't name $fileName")
+                childrenOf(targetDir)[fileName.lowercase(Locale.ROOT)] = finalUri
                 val finalRel = if (relDir.isEmpty()) fileName else "$relDir/$fileName"
                 extracted[finalRel] = finalUri
             }
@@ -562,28 +556,17 @@ private fun Romm.unpackPsxTempZip(
             // Auto-create <stem>.m3u when multiple discs exist without a playlist.
             autoM3uContent(extracted.keys.toList())?.let { playlist ->
                 val m3uName = "$stem.m3u"
-                for (existing in setOf(m3uName, "$m3uName.part")) {
-                    childNamed(context, tree, gameDir, existing)?.let {
-                        DocumentsContract.deleteDocument(resolver, it)
-                    }
+                replaceExisting(gameDir, m3uName)
+                val m3uUri = writeSafPartFile(context, gameDir, m3uName) { out ->
+                    out.write(playlist.toByteArray(Charsets.UTF_8))
                 }
-                val part = DocumentsContract.createDocument(resolver, gameDir,
-                    "application/octet-stream", "$m3uName.part")
-                    ?: throw IOException("Couldn't write $m3uName")
-                var whole = false
-                try {
-                    (resolver.openOutputStream(part, "w") ?: throw IOException("Couldn't write $m3uName")).use { out ->
-                        out.write(playlist.toByteArray(Charsets.UTF_8))
-                    }
-                    whole = true
-                } finally {
-                    if (!whole) try { DocumentsContract.deleteDocument(resolver, part) } catch (_: Exception) {}
-                }
-                val m3uUri = DocumentsContract.renameDocument(resolver, part, m3uName)
-                    ?: throw IOException("Couldn't name $m3uName")
+                childrenOf(gameDir)[m3uName.lowercase(Locale.ROOT)] = m3uUri
                 extracted[m3uName] = m3uUri
             }
         } catch (error: Exception) {
+            if (createdGameDir && gameDirRef != null) {
+                try { DocumentsContract.deleteDocument(resolver, gameDirRef) } catch (_: Exception) {}
+            }
             val moved = renamedRawUri
             if (moved != null && rawName != null) {
                 try {
@@ -606,6 +589,33 @@ private fun Romm.unpackPsxTempZip(
         }
     }
     return RomLibrary.SavedFile(extracted.getValue(primary), stem)
+}
+
+private fun sweepOrphanPsxTempZips(context: Context) {
+    val stale = context.cacheDir.listFiles { file ->
+        file.isFile && file.name.startsWith("romm-psx-") && file.name.endsWith(".zip.part")
+    } ?: return
+    for (file in stale) file.delete()
+}
+
+private fun writeSafPartFile(
+    context: Context,
+    dir: Uri,
+    fileName: String,
+    writer: (OutputStream) -> Unit,
+): Uri {
+    val resolver = context.contentResolver
+    val part = DocumentsContract.createDocument(resolver, dir, "application/octet-stream", "$fileName.part")
+        ?: throw IOException("Couldn't write $fileName")
+    var whole = false
+    try {
+        (resolver.openOutputStream(part, "w") ?: throw IOException("Couldn't write $fileName")).use(writer)
+        whole = true
+    } finally {
+        if (!whole) try { DocumentsContract.deleteDocument(resolver, part) } catch (_: Exception) {}
+    }
+    return DocumentsContract.renameDocument(resolver, part, fileName)
+        ?: throw IOException("Couldn't name $fileName")
 }
 
 private fun Romm.copyBounded(
@@ -631,18 +641,5 @@ private fun Romm.copyBounded(
     }
 }
 
-internal fun Romm.copy(input: InputStream, out: OutputStream, total: Long, progress: (Long, Long) -> Unit) {
-    input.use {
-        val buffer = ByteArray(64 * 1024)
-        var done = 0L
-        var told = 0L
-        while (true) {
-            val n = it.read(buffer)
-            if (n < 0) break
-            out.write(buffer, 0, n)
-            done += n
-            if (done - told >= 256 * 1024) { told = done; progress(done, total) }
-        }
-        progress(done, total)
-    }
-}
+internal fun Romm.copy(input: InputStream, out: OutputStream, total: Long, progress: (Long, Long) -> Unit) =
+    copyBounded(input, out, total, Long.MAX_VALUE, progress)
