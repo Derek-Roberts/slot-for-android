@@ -7,7 +7,7 @@
 //! `MD5(verbatim_exe_path + exe_bytes[0..size])`.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use crate::psx_decompress::{decompress_lzma1, inflate_raw, inflate_zlib};
@@ -39,11 +39,12 @@ fn hash_psx_depth(path: &Path, depth: usize) -> Result<String, String> {
             hash_psx_depth(&disc, depth + 1)
         }
         "iso" => {
-            let mut reader = IsoReader::open(path)?;
+            let file = File::open(path).map_err(|_| "Cannot open .iso image")?;
+            let mut reader = RawTrackReader::open_iso_file(file)?;
             hash_cd_reader(&mut reader)
         }
         "cue" => {
-            let mut reader = CueReader::open(path)?;
+            let mut reader = RawTrackReader::open_cue(path)?;
             hash_cd_reader(&mut reader)
         }
         "pbp" => {
@@ -56,19 +57,23 @@ fn hash_psx_depth(path: &Path, depth: usize) -> Result<String, String> {
         }
         // Seekable Android SAF file descriptors (/proc/self/fd/<fd>) carry no
         // filename extension: sniff CHD / PBP magic bytes, else try ISO9660.
+        // Reuses the single open File handle without extra FUSE/SAF opens.
         "" => {
             let mut magic = [0u8; 8];
             let mut f = File::open(path).map_err(|_| "Cannot open PlayStation disc")?;
-            let n = f.read(&mut magic).map_err(|_| "Cannot read PlayStation disc")?;
-            drop(f);
+            let n = f
+                .read(&mut magic)
+                .map_err(|_| "Cannot read PlayStation disc")?;
+            f.seek(SeekFrom::Start(0))
+                .map_err(|_| "Cannot rewind PlayStation disc")?;
             if n >= 8 && &magic[0..8] == b"MComprHD" {
-                let mut reader = ChdReader::open(path)?;
+                let mut reader = ChdReader::from_file(f)?;
                 hash_cd_reader(&mut reader)
             } else if n >= 4 && &magic[0..4] == b"\0PBP" {
-                let mut reader = PbpReader::open(path)?;
+                let mut reader = PbpReader::from_file(f)?;
                 hash_cd_reader(&mut reader)
             } else {
-                let mut reader = IsoReader::open(path)?;
+                let mut reader = RawTrackReader::open_iso_file(f)?;
                 hash_cd_reader(&mut reader)
             }
         }
@@ -352,9 +357,7 @@ fn parse_system_cnf(bytes: &[u8]) -> Option<String> {
             value = &value[6..];
         }
         value = value.trim_start_matches(['\\', '/']);
-        if let Some(stop) =
-            value.find(|c: char| c == ';' || c.is_ascii_whitespace() || c == '\0')
-        {
+        if let Some(stop) = value.find(|c: char| c == ';' || c.is_ascii_whitespace() || c == '\0') {
             value = &value[..stop];
         }
         if !value.is_empty() {
@@ -369,7 +372,8 @@ fn parse_system_cnf(bytes: &[u8]) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 struct RawTrackReader {
-    file: File,
+    file: BufReader<File>,
+    pos: Option<u64>,
     base_sector: u64,
     sector_size: u64,
     data_offset: u64,
@@ -378,32 +382,15 @@ struct RawTrackReader {
 impl RawTrackReader {
     fn new(file: File, base_sector: u64, sector_size: u64, data_offset: u64) -> Self {
         Self {
-            file,
+            file: BufReader::with_capacity(64 * 1024, file),
+            pos: None,
             base_sector,
             sector_size,
             data_offset,
         }
     }
-}
 
-impl SectorReader for RawTrackReader {
-    fn read_sector(&mut self, lba: u32, out: &mut [u8; SECTOR_USER_BYTES]) -> Result<bool, String> {
-        let offset = (self.base_sector + lba as u64)
-            .checked_mul(self.sector_size)
-            .and_then(|v| v.checked_add(self.data_offset))
-            .ok_or("Sector offset overflow")?;
-        self.file
-            .seek(SeekFrom::Start(offset))
-            .map_err(|_| "Cannot seek disc image")?;
-        read_exact_or_eof(&mut self.file, out)
-    }
-}
-
-struct IsoReader(RawTrackReader);
-
-impl IsoReader {
-    fn open(path: &Path) -> Result<Self, String> {
-        let mut file = File::open(path).map_err(|_| "Cannot open .iso image")?;
+    fn open_iso_file(mut file: File) -> Result<Self, String> {
         // Standard .iso uses 2048-byte user sectors; fall back to common raw
         // CD sector strides if a raw image was renamed to .iso.
         for &(sector_size, data_offset) in &[(2048u64, 0u64), (2352, 24), (2352, 16), (2336, 8)] {
@@ -411,28 +398,14 @@ impl IsoReader {
             if file.seek(SeekFrom::Start(pvd_offset)).is_ok() {
                 let mut sig = [0u8; 6];
                 if file.read_exact(&mut sig).is_ok() && sig[0] == 1 && &sig[1..6] == b"CD001" {
-                    return Ok(Self(RawTrackReader::new(file, 0, sector_size, data_offset)));
+                    return Ok(Self::new(file, 0, sector_size, data_offset));
                 }
             }
         }
-        Ok(Self(RawTrackReader::new(file, 0, 2048, 0)))
+        Ok(Self::new(file, 0, 2048, 0))
     }
-}
 
-impl SectorReader for IsoReader {
-    fn read_sector(&mut self, lba: u32, out: &mut [u8; SECTOR_USER_BYTES]) -> Result<bool, String> {
-        self.0.read_sector(lba, out)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// .cue + .bin/.img reader
-// ---------------------------------------------------------------------------
-
-struct CueReader(RawTrackReader);
-
-impl CueReader {
-    fn open(path: &Path) -> Result<Self, String> {
+    fn open_cue(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read(path).map_err(|_| "Cannot read .cue sheet")?;
         let text_owned = String::from_utf8_lossy(&raw);
         let text = text_owned.strip_prefix('\u{feff}').unwrap_or(&text_owned);
@@ -491,20 +464,35 @@ impl CueReader {
             selected.ok_or("No data track found in .cue sheet")?;
         let file =
             File::open(&bin_path).map_err(|_| "Cannot open track image referenced by .cue")?;
-        Ok(Self(RawTrackReader::new(
-            file,
-            base_sector,
-            sector_size,
-            data_offset,
-        )))
+        Ok(Self::new(file, base_sector, sector_size, data_offset))
     }
 }
 
-impl SectorReader for CueReader {
+impl SectorReader for RawTrackReader {
     fn read_sector(&mut self, lba: u32, out: &mut [u8; SECTOR_USER_BYTES]) -> Result<bool, String> {
-        self.0.read_sector(lba, out)
+        let offset = (self.base_sector + lba as u64)
+            .checked_mul(self.sector_size)
+            .and_then(|v| v.checked_add(self.data_offset))
+            .ok_or("Sector offset overflow")?;
+        if self.pos != Some(offset) {
+            self.file
+                .seek(SeekFrom::Start(offset))
+                .map_err(|_| "Cannot seek disc image")?;
+            self.pos = Some(offset);
+        }
+        let ok = read_exact_or_eof(&mut self.file, out)?;
+        if ok {
+            self.pos = Some(offset + SECTOR_USER_BYTES as u64);
+        } else {
+            self.pos = None;
+        }
+        Ok(ok)
     }
 }
+
+// ---------------------------------------------------------------------------
+// .cue helper parsing
+// ---------------------------------------------------------------------------
 
 fn cue_keyword<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
     let bytes = line.as_bytes();
@@ -553,15 +541,22 @@ fn parse_msf(msf: &str) -> Option<u64> {
 const PBP_SECTORS_PER_BLOCK: u32 = 16;
 const PBP_BLOCK_BYTES: usize = (PBP_SECTORS_PER_BLOCK as usize) * CD_RAW_SECTOR_BYTES; // 0x9300
 
+const PBP_INDEX_ENTRIES_MAX: u32 = (0x100000 - 0x4000) / 32;
+
 struct PbpReader {
     file: File,
     disc_offset: u64,
+    raw_buf: Vec<u8>,
     cached_block: Option<(u32, Vec<u8>)>,
 }
 
 impl PbpReader {
     fn open(path: &Path) -> Result<Self, String> {
-        let mut file = File::open(path).map_err(|_| "Cannot open .pbp image")?;
+        let file = File::open(path).map_err(|_| "Cannot open .pbp image")?;
+        Self::from_file(file)
+    }
+
+    fn from_file(mut file: File) -> Result<Self, String> {
         let mut hdr = [0u8; 40];
         file.read_exact(&mut hdr)
             .map_err(|_| "Truncated .pbp header")?;
@@ -608,11 +603,15 @@ impl PbpReader {
         Ok(Self {
             file,
             disc_offset,
+            raw_buf: Vec::new(),
             cached_block: None,
         })
     }
 
     fn load_block(&mut self, block_idx: u32) -> Result<Option<&[u8]>, String> {
+        if block_idx >= PBP_INDEX_ENTRIES_MAX {
+            return Ok(None);
+        }
         if self
             .cached_block
             .as_ref()
@@ -637,15 +636,15 @@ impl PbpReader {
         self.file
             .seek(SeekFrom::Start(data_offset))
             .map_err(|_| "Cannot seek PBP block data")?;
-        let mut raw = vec![0u8; block_size];
-        if !read_exact_or_eof(&mut self.file, &mut raw)? {
+        self.raw_buf.resize(block_size, 0);
+        if !read_exact_or_eof(&mut self.file, &mut self.raw_buf)? {
             return Ok(None);
         }
         let block = if block_size == PBP_BLOCK_BYTES {
-            raw
+            self.raw_buf.clone()
         } else {
-            inflate_raw(&raw, PBP_BLOCK_BYTES)
-                .or_else(|_| inflate_zlib(&raw, PBP_BLOCK_BYTES))
+            inflate_raw(&self.raw_buf, PBP_BLOCK_BYTES)
+                .or_else(|_| inflate_zlib(&self.raw_buf, PBP_BLOCK_BYTES))
                 .map_err(|e| format!("Failed to decompress PBP block: {e}"))?
         };
         self.cached_block = Some((block_idx, block));
@@ -715,6 +714,9 @@ enum ChdMapEntry {
     Parent,
 }
 
+const MAX_CHD_HUNKS: usize = 2_000_000;
+const MAX_CHD_HUNK_BYTES: usize = 4 * 1024 * 1024;
+
 struct ChdReader {
     file: File,
     hunk_bytes: usize,
@@ -724,12 +726,17 @@ struct ChdReader {
     track_frames: Option<u32>,
     data_offset: usize,
     map: Vec<ChdMapEntry>,
+    raw_buf: Vec<u8>,
     cached_hunk: Option<(u32, Vec<u8>, usize)>,
 }
 
 impl ChdReader {
     fn open(path: &Path) -> Result<Self, String> {
-        let mut file = File::open(path).map_err(|_| "Cannot open .chd image")?;
+        let file = File::open(path).map_err(|_| "Cannot open .chd image")?;
+        Self::from_file(file)
+    }
+
+    fn from_file(mut file: File) -> Result<Self, String> {
         let mut common = [0u8; 16];
         file.read_exact(&mut common)
             .map_err(|_| "Truncated .chd header")?;
@@ -740,11 +747,15 @@ impl ChdReader {
         let version = be_u32(&common[12..16]);
 
         let (hunk_bytes, unit_bytes, meta_offset, map) = match version {
-            4 => Self::parse_v4(&mut file, header_len)?,
-            5 => Self::parse_v5(&mut file, header_len)?,
+            4 => Self::parse_v4(&mut file, &common, header_len)?,
+            5 => Self::parse_v5(&mut file, &common, header_len)?,
             _ => return Err(format!("Unsupported CHD version: {version}")),
         };
-        if hunk_bytes == 0 || unit_bytes == 0 || hunk_bytes % unit_bytes != 0 {
+        if hunk_bytes == 0
+            || hunk_bytes > MAX_CHD_HUNK_BYTES
+            || unit_bytes == 0
+            || hunk_bytes % unit_bytes != 0
+        {
             return Err("Invalid CHD hunk/unit geometry".into());
         }
         let frames_per_hunk = (hunk_bytes / unit_bytes) as u32;
@@ -760,25 +771,29 @@ impl ChdReader {
             track_frames,
             data_offset,
             map,
+            raw_buf: Vec::new(),
             cached_hunk: None,
         })
     }
 
     fn parse_v4(
         file: &mut File,
+        common: &[u8; 16],
         header_len: usize,
     ) -> Result<(usize, usize, u64, Vec<ChdMapEntry>), String> {
-        if header_len < 108 {
+        if !(108..=256).contains(&header_len) {
             return Err("Invalid CHD v4 header length".into());
         }
-        let mut hdr = vec![0u8; header_len];
-        file.seek(SeekFrom::Start(0))
-            .map_err(|_| "Cannot seek CHD v4 header")?;
-        file.read_exact(&mut hdr)
+        let mut hdr = [0u8; 108];
+        hdr[..16].copy_from_slice(common);
+        file.read_exact(&mut hdr[16..])
             .map_err(|_| "Cannot read CHD v4 header")?;
 
         let compression = be_u32(&hdr[20..24]);
         let total_hunks = be_u32(&hdr[24..28]) as usize;
+        if total_hunks > MAX_CHD_HUNKS {
+            return Err("CHD v4 hunk count exceeds limit".into());
+        }
         let meta_offset = be_u64(&hdr[36..44]);
         let hunk_bytes = be_u32(&hdr[44..48]) as usize;
         let codec = match compression {
@@ -815,9 +830,9 @@ impl ChdReader {
             map.push(entry);
         }
         // CHD v4 CD images store 2448-byte frames (2352 sector + 96 subcode).
-        let unit_bytes = if hunk_bytes % CD_FRAME_BYTES == 0 {
+        let unit_bytes = if hunk_bytes > 0 && hunk_bytes % CD_FRAME_BYTES == 0 {
             CD_FRAME_BYTES
-        } else if hunk_bytes % CD_RAW_SECTOR_BYTES == 0 {
+        } else if hunk_bytes > 0 && hunk_bytes % CD_RAW_SECTOR_BYTES == 0 {
             CD_RAW_SECTOR_BYTES
         } else {
             SECTOR_USER_BYTES
@@ -827,15 +842,15 @@ impl ChdReader {
 
     fn parse_v5(
         file: &mut File,
+        common: &[u8; 16],
         header_len: usize,
     ) -> Result<(usize, usize, u64, Vec<ChdMapEntry>), String> {
-        if header_len < 124 {
+        if !(124..=256).contains(&header_len) {
             return Err("Invalid CHD v5 header length".into());
         }
-        let mut hdr = vec![0u8; header_len];
-        file.seek(SeekFrom::Start(0))
-            .map_err(|_| "Cannot seek CHD v5 header")?;
-        file.read_exact(&mut hdr)
+        let mut hdr = [0u8; 124];
+        hdr[..16].copy_from_slice(common);
+        file.read_exact(&mut hdr[16..])
             .map_err(|_| "Cannot read CHD v5 header")?;
 
         let mut compressors = [[0u8; 4]; 4];
@@ -847,10 +862,14 @@ impl ChdReader {
         let meta_offset = be_u64(&hdr[48..56]);
         let hunk_bytes = be_u32(&hdr[56..60]) as usize;
         let unit_bytes = be_u32(&hdr[60..64]) as usize;
-        if hunk_bytes == 0 || unit_bytes == 0 {
+        if hunk_bytes == 0 || hunk_bytes > MAX_CHD_HUNK_BYTES || unit_bytes == 0 {
             return Err("Invalid CHD v5 hunk/unit size".into());
         }
-        let total_hunks = logical_bytes.div_ceil(hunk_bytes as u64) as usize;
+        let total_hunks_u64 = logical_bytes.div_ceil(hunk_bytes as u64);
+        if total_hunks_u64 > MAX_CHD_HUNKS as u64 {
+            return Err("CHD v5 hunk count exceeds limit".into());
+        }
+        let total_hunks = total_hunks_u64 as usize;
         let codecs = compressors.map(parse_chd_codec);
 
         let map = if compressors[0] == [0; 4] {
@@ -872,14 +891,7 @@ impl ChdReader {
                 })
                 .collect()
         } else {
-            decompress_v5_map(
-                file,
-                map_offset,
-                total_hunks,
-                hunk_bytes,
-                unit_bytes,
-                codecs,
-            )?
+            decompress_v5_map(file, map_offset, total_hunks, hunk_bytes, codecs)?
         };
         Ok((hunk_bytes, unit_bytes, meta_offset, map))
     }
@@ -922,14 +934,20 @@ impl ChdReader {
                 offset,
                 length,
             } => {
+                if (length as usize) > self.hunk_bytes.saturating_mul(2).max(16 * 1024) {
+                    return Err("CHD compressed hunk length exceeds limit".into());
+                }
                 self.file
                     .seek(SeekFrom::Start(offset))
                     .map_err(|_| "Cannot seek CHD compressed hunk")?;
-                let mut raw = vec![0u8; length as usize];
+                self.raw_buf.resize(length as usize, 0);
                 self.file
-                    .read_exact(&mut raw)
+                    .read_exact(&mut self.raw_buf)
                     .map_err(|_| "Cannot read CHD compressed hunk")?;
-                self.decompress_hunk(codec, &raw)
+                let raw = std::mem::take(&mut self.raw_buf);
+                let res = self.decompress_hunk(codec, &raw);
+                self.raw_buf = raw;
+                res
             }
         }
     }
@@ -1176,13 +1194,21 @@ impl<'a> MsbBitReader<'a> {
             self.bits = 0;
         } else {
             self.bits -= n;
-            self.buf &= (1u64 << self.bits) - 1;
+            let mask = if self.bits >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << self.bits) - 1
+            };
+            self.buf &= mask;
         }
     }
 
     fn read(&mut self, n: u32) -> Result<u32, String> {
         if n == 0 {
             return Ok(0);
+        }
+        if n > 32 {
+            return Err("CHD v5 map bit width exceeds 32".into());
         }
         if self.bits < n {
             self.fill();
@@ -1191,96 +1217,79 @@ impl<'a> MsbBitReader<'a> {
             }
         }
         let val = ((self.buf >> (self.bits - n)) & ((1u64 << n) - 1)) as u32;
-        self.bits -= n;
-        self.buf &= (1u64 << self.bits) - 1;
+        self.remove(n);
         Ok(val)
     }
 }
 
 struct ChdHuffman {
-    max_bits: u32,
-    // Each entry packs `(symbol << 5) | bit_length`.
-    lookup: Vec<u16>,
+    // Fixed 16-symbol, max-8-bit lookup table; each entry packs `(symbol << 5) | bit_length`.
+    lookup: [u16; 256],
 }
 
 impl ChdHuffman {
-    fn import_tree_rle(
-        reader: &mut MsbBitReader<'_>,
-        num_codes: usize,
-        max_bits: u32,
-    ) -> Result<Self, String> {
-        let num_bits = if max_bits >= 16 {
-            5
-        } else if max_bits >= 8 {
-            4
-        } else {
-            3
-        };
-        let mut lengths = vec![0u8; num_codes];
+    fn import_tree_rle(reader: &mut MsbBitReader<'_>) -> Result<Self, String> {
+        let mut lengths = [0u8; 16];
         let mut cur = 0usize;
-        while cur < num_codes {
-            let val = reader.read(num_bits)? as u8;
+        while cur < 16 {
+            let val = reader.read(4)? as u8;
             if val != 1 {
                 lengths[cur] = val;
                 cur += 1;
             } else {
-                let next = reader.read(num_bits)? as u8;
+                let next = reader.read(4)? as u8;
                 if next == 1 {
                     lengths[cur] = 1;
                     cur += 1;
                 } else {
-                    let count = reader.read(num_bits)? as usize + 3;
-                    if cur + count > num_codes {
+                    let count = reader.read(4)? as usize + 3;
+                    if cur + count > 16 {
                         return Err("CHD Huffman RLE tree overflow".into());
                     }
-                    for item in &mut lengths[cur..cur + count] {
-                        *item = next;
-                    }
+                    lengths[cur..cur + count].fill(next);
                     cur += count;
                 }
             }
         }
-        Self::from_lengths(&lengths, max_bits)
+        Self::from_lengths(&lengths)
     }
 
-    fn from_lengths(lengths: &[u8], max_bits: u32) -> Result<Self, String> {
+    fn from_lengths(lengths: &[u8; 16]) -> Result<Self, String> {
         // MAME / libchdr canonical order: longer codes start at 0, shorter at 1.
-        let mut bithisto = [0u32; 33];
+        let mut bithisto = [0u32; 9];
         for &l in lengths {
-            if l as u32 > max_bits {
-                return Err("CHD Huffman code length exceeds max_bits".into());
+            if l > 8 {
+                return Err("CHD Huffman code length exceeds 8 bits".into());
             }
             bithisto[l as usize] += 1;
         }
         let mut cur_start = 0u32;
-        for codelen in (1..=32).rev() {
+        for codelen in (1..=8).rev() {
             let next_start = (cur_start + bithisto[codelen]) >> 1;
             bithisto[codelen] = cur_start;
             cur_start = next_start;
         }
-        let table_len = 1usize << max_bits;
-        let mut lookup = vec![0u16; table_len];
+        let mut lookup = [0u16; 256];
         for (sym, &len) in lengths.iter().enumerate() {
             if len == 0 {
                 continue;
             }
             let code = bithisto[len as usize];
             bithisto[len as usize] += 1;
-            let shift = max_bits - len as u32;
+            let shift = 8 - len as u32;
             let start = (code as usize) << shift;
             let end = ((code as usize) + 1) << shift;
-            if end > table_len {
+            if end > 256 {
                 return Err("Corrupt CHD Huffman canonical tree".into());
             }
             let packed = ((sym as u16) << 5) | (len as u16);
             lookup[start..end].fill(packed);
         }
-        Ok(Self { max_bits, lookup })
+        Ok(Self { lookup })
     }
 
     fn decode(&self, reader: &mut MsbBitReader<'_>) -> Result<u8, String> {
-        let idx = reader.peek(self.max_bits) as usize;
-        let entry = self.lookup[idx];
+        let entry = self.lookup[reader.peek(8) as usize];
         let bits = (entry & 0x1F) as u32;
         if bits == 0 {
             return Err("Invalid CHD Huffman symbol".into());
@@ -1295,7 +1304,6 @@ fn decompress_v5_map(
     map_offset: u64,
     total_hunks: usize,
     hunk_bytes: usize,
-    unit_bytes: usize,
     codecs: [ChdCodec; 4],
 ) -> Result<Vec<ChdMapEntry>, String> {
     file.seek(SeekFrom::Start(map_offset))
@@ -1310,6 +1318,9 @@ fn decompress_v5_map(
     let self_bits = map_hdr[13] as u32;
     let parent_bits = map_hdr[14] as u32;
 
+    if length_bits > 32 || self_bits > 32 || parent_bits > 32 {
+        return Err("CHD v5 map bit width exceeds 32".into());
+    }
     if map_bytes > 64 * 1024 * 1024 {
         return Err("CHD v5 compressed map too large".into());
     }
@@ -1318,7 +1329,7 @@ fn decompress_v5_map(
         .map_err(|_| "Cannot read CHD v5 compressed map payload")?;
 
     let mut reader = MsbBitReader::new(&compressed);
-    let huff = ChdHuffman::import_tree_rle(&mut reader, 16, 8)?;
+    let huff = ChdHuffman::import_tree_rle(&mut reader)?;
 
     // Pass 1: decode per-hunk compression type codes.
     let mut types = vec![0u8; total_hunks];
@@ -1349,10 +1360,8 @@ fn decompress_v5_map(
     let mut map = Vec::with_capacity(total_hunks);
     let mut cur_offset = first_offs;
     let mut last_self = 0u32;
-    let mut last_parent = 0u64;
-    let units_per_hunk = (hunk_bytes / unit_bytes) as u64;
 
-    for (hunk_idx, &kind) in types.iter().enumerate() {
+    for &kind in &types {
         let entry = match kind {
             0..=3 => {
                 let length = reader.read(length_bits)?;
@@ -1385,18 +1394,10 @@ fn decompress_v5_map(
                 ChdMapEntry::SelfHunk(last_self)
             }
             CHD_COMP_PARENT => {
-                last_parent = reader.read(parent_bits)? as u64;
+                let _ = reader.read(parent_bits)?;
                 ChdMapEntry::Parent
             }
-            CHD_COMP_PARENT_SELF => {
-                last_parent = (hunk_idx as u64) * units_per_hunk;
-                ChdMapEntry::Parent
-            }
-            CHD_COMP_PARENT_0 => ChdMapEntry::Parent,
-            CHD_COMP_PARENT_1 => {
-                last_parent = last_parent.wrapping_add(units_per_hunk);
-                ChdMapEntry::Parent
-            }
+            CHD_COMP_PARENT_SELF | CHD_COMP_PARENT_0 | CHD_COMP_PARENT_1 => ChdMapEntry::Parent,
             _ => return Err(format!("Unknown CHD v5 map entry type: {kind}")),
         };
         map.push(entry);
@@ -1404,7 +1405,7 @@ fn decompress_v5_map(
     Ok(map)
 }
 
-fn read_exact_or_eof(file: &mut File, buf: &mut [u8]) -> Result<bool, String> {
+fn read_exact_or_eof(file: &mut impl Read, buf: &mut [u8]) -> Result<bool, String> {
     let mut filled = 0usize;
     while filled < buf.len() {
         match file.read(&mut buf[filled..]) {
@@ -2040,7 +2041,10 @@ pub(crate) mod tests {
         // Extensionless path (as Android /proc/self/fd/<fd> provides) sniffs magic bytes.
         let fd_like = dir.path().join("42");
         std::fs::write(&fd_like, &chd).unwrap();
-        assert_eq!(hash_psx(&fd_like).unwrap(), "55ee4bd9d3e2f3bf69bdc8b17e846447");
+        assert_eq!(
+            hash_psx(&fd_like).unwrap(),
+            "55ee4bd9d3e2f3bf69bdc8b17e846447"
+        );
     }
 
     #[test]

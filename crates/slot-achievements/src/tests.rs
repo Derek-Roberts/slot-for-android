@@ -1212,7 +1212,7 @@ fn unlocking_the_last_achievement_shows_the_game_completed() {
 fn playstation_evaluates_triggers_above_256k_in_2mib_ram_and_caps_frame_pool() {
     assert!(supported_console(12));
     assert_eq!(ram_size(12), 0x200000);
-    assert_eq!(coverage_size(12), 0x200000);
+    assert_eq!(coverage_size(12), 0);
     assert_eq!(frame_cap(12), 8);
     // Cartridge consoles retain their original footprint and queue cap.
     assert_eq!(ram_size(5), 0x58000);
@@ -1221,24 +1221,22 @@ fn playstation_evaluates_triggers_above_256k_in_2mib_ram_and_caps_frame_pool() {
 
     let mut runtime = runtime::Runtime::new().unwrap();
     assert!(runtime.activate(501, "0xH180000=42"));
-    let mut ram = vec![0u8; ram_size(12) + coverage_size(12)];
-    // Mark 0x180000 mapped in the 2 MiB coverage map.
-    ram[ram_size(12) + 0x180000] = 1;
-    // First frame observes 0 (false -> primes trigger).
-    assert!(runtime.frame(&ram, &[1, 0, 0], 12).is_empty());
+    let mut ram = vec![0u8; ram_size(12)];
+    // First frame observes 0 (false -> primes trigger) within flat 2 MiB RAM.
+    assert!(runtime.frame(&ram, &[0x200000, 0, 0], 12).is_empty());
     // Second frame transitions 0 -> 42 at 0x180000 and awards achievement 501.
     ram[0x180000] = 42;
-    assert_eq!(runtime.frame(&ram, &[1, 0, 0], 12), &[501]);
-    assert!(runtime.frame(&ram, &[1, 0, 0], 12).is_empty());
+    assert_eq!(runtime.frame(&ram, &[0x200000, 0, 0], 12), &[501]);
+    assert!(runtime.frame(&ram, &[0x200000, 0, 0], 12).is_empty());
 
-    // Unmapped address above 0x40000 must never award.
+    // Address past valid[0] must never award.
     let mut unmapped = runtime::Runtime::new().unwrap();
     assert!(unmapped.activate(502, "0xH190000=0"));
     for _ in 0..3 {
-        assert!(unmapped.frame(&ram, &[1, 0, 0], 12).is_empty());
+        assert!(unmapped.frame(&ram, &[0x188000, 0, 0], 12).is_empty());
     }
 
-    // Tracked for PS1 (console 12) allocates 2 MiB + 2 MiB frames and stops at 8.
+    // Tracked for PS1 (console 12) allocates 2 MiB flat RAM frames and stops at 8.
     let (controls, _controls_rx) = mpsc::channel();
     let (frames, frames_rx) = mpsc::sync_channel(QUEUE_SIZE);
     let (wake, _wake_rx) = mpsc::sync_channel(1);
@@ -1264,5 +1262,5 @@ fn playstation_evaluates_triggers_above_256k_in_2mib_ram_and_caps_frame_pool() {
     }
     let queued: Vec<Frame> = frames_rx.try_iter().collect();
     assert_eq!(queued.len(), 8, "PS1 frame pool must be capped at 8");
-    assert_eq!(queued[0].ram.len(), 0x200000 + 0x200000);
+    assert_eq!(queued[0].ram.len(), 0x200000);
 }

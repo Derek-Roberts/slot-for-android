@@ -30,7 +30,11 @@ typedef struct {
 static _Thread_local slot_frame *current;
 
 static int valid_address(uint32_t address) {
-    /* Every console but the GBA marks the bytes its core actually mapped. */
+    /* PlayStation 1 maps a single contiguous 2 MiB RAM block with no mask. */
+    if (current->console == 12) {
+        return address < current->valid[0];
+    }
+    /* Every console but the GBA and PSX marks the bytes its core actually mapped. */
     if (current->console != 5) {
         return address < current->coverage_len && current->coverage != NULL &&
             current->coverage[address] != 0;
