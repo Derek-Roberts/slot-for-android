@@ -241,7 +241,31 @@ pub fn home_slot_png(family: usize, theme: usize) -> (&'static [u8], &'static [u
         ]};
     }
     const BACK: [[&[u8]; CONSOLE_SLOTS]; BAR_THEMES] = [bars!("back", ""), bars!("back", "_dark"), bars!("back", "_light")];
-    const FRONT: [[&[u8]; CONSOLE_SLOTS]; BAR_THEMES] = [bars!("front", ""), bars!("front", "_dark"), bars!("front", "_light")];
+    macro_rules! front_bars {
+        ($suffix:literal) => {[
+            include_bytes!(concat!("../../../assets/home/slot_front_fc", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_nes", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_snes", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_md", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/slot_front_gb", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/slot_front_gbc", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/slot_front_gba", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_ngp", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_ws", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_wsc", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_gg", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_sms", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_lynx", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_pokemini", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_p8", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_neogeo", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_pce", $suffix, ".png")).as_slice(),
+            include_bytes!(concat!("../../../assets/home/slot_front_android", $suffix, ".png")).as_slice(),
+            // PSX draws an open top-down CD bay with no separate front overlay; reuse back for outer-wing sampling.
+            include_bytes!(concat!("../../../assets/home/slot_back_psx", $suffix, ".png")).as_slice(),
+        ]};
+    }
+    const FRONT: [[&[u8]; CONSOLE_SLOTS]; BAR_THEMES] = [front_bars!(""), front_bars!("_dark"), front_bars!("_light")];
     let (t, i) = (theme.min(BAR_THEMES - 1), family.min(CONSOLE_SLOTS - 1));
     (BACK[t][i], FRONT[t][i])
 }

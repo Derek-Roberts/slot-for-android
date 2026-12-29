@@ -78,12 +78,6 @@ pub const BURN_STEPS: usize = 48;
 /// Maximum platter angular velocity (rad/s) during burn.
 pub const MAX_SPIN_VEL: f32 = 16.5;
 
-/// Logical size of the cached gunmetal emitter pod sprite.
-pub const EMITTER_W: u32 = 96;
-pub const EMITTER_H: u32 = 68;
-/// Lens center inside the emitter pod sprite (logical pixels from top-left).
-pub const EMITTER_LENS_LOCAL: [f32; 2] = [25.0, 49.0];
-
 pub fn core_index(core: Core) -> usize {
     match core {
         Core::PcsxRearmed => 1,
@@ -135,611 +129,70 @@ struct Glyph {
     strokes: &'static [&'static [[f32; 2]]],
 }
 
+#[rustfmt::skip]
 fn glyph(ch: char) -> Glyph {
-    const SPACE: Glyph = Glyph {
-        w: 0.34,
-        strokes: &[],
-    };
+    const SPACE: Glyph = Glyph { w: 0.34, strokes: &[] };
     match ch {
-        'A' => Glyph {
-            w: 0.68,
-            strokes: &[
-                &[[0.06, 0.95], [0.34, 0.06], [0.62, 0.95]],
-                &[[0.16, 0.66], [0.52, 0.66]],
-            ],
-        },
-        'B' => Glyph {
-            w: 0.64,
-            strokes: &[
-                &[
-                    [0.10, 0.95],
-                    [0.10, 0.06],
-                    [0.40, 0.06],
-                    [0.54, 0.14],
-                    [0.55, 0.30],
-                    [0.46, 0.44],
-                    [0.34, 0.48],
-                    [0.10, 0.48],
-                ],
-                &[
-                    [0.34, 0.48],
-                    [0.50, 0.54],
-                    [0.58, 0.68],
-                    [0.56, 0.84],
-                    [0.42, 0.95],
-                    [0.10, 0.95],
-                ],
-            ],
-        },
-        'C' => Glyph {
-            w: 0.66,
-            strokes: &[&[
-                [0.58, 0.20],
-                [0.46, 0.07],
-                [0.28, 0.05],
-                [0.13, 0.18],
-                [0.06, 0.44],
-                [0.08, 0.74],
-                [0.20, 0.92],
-                [0.38, 0.96],
-                [0.54, 0.88],
-                [0.60, 0.78],
-            ]],
-        },
-        'D' => Glyph {
-            w: 0.66,
-            strokes: &[&[
-                [0.10, 0.95],
-                [0.10, 0.06],
-                [0.34, 0.06],
-                [0.50, 0.15],
-                [0.59, 0.34],
-                [0.60, 0.62],
-                [0.51, 0.84],
-                [0.35, 0.95],
-                [0.10, 0.95],
-            ]],
-        },
-        'E' => Glyph {
-            w: 0.58,
-            strokes: &[
-                &[[0.52, 0.06], [0.10, 0.06], [0.10, 0.95], [0.54, 0.95]],
-                &[[0.10, 0.49], [0.44, 0.49]],
-            ],
-        },
-        'F' => Glyph {
-            w: 0.56,
-            strokes: &[
-                &[[0.52, 0.06], [0.10, 0.06], [0.10, 0.95]],
-                &[[0.10, 0.50], [0.43, 0.50]],
-            ],
-        },
-        'G' => Glyph {
-            w: 0.68,
-            strokes: &[&[
-                [0.60, 0.20],
-                [0.48, 0.07],
-                [0.30, 0.05],
-                [0.14, 0.18],
-                [0.06, 0.46],
-                [0.09, 0.76],
-                [0.22, 0.93],
-                [0.40, 0.96],
-                [0.56, 0.87],
-                [0.60, 0.68],
-                [0.60, 0.54],
-                [0.36, 0.54],
-            ]],
-        },
-        'H' => Glyph {
-            w: 0.64,
-            strokes: &[
-                &[[0.10, 0.06], [0.10, 0.95]],
-                &[[0.54, 0.06], [0.54, 0.95]],
-                &[[0.10, 0.50], [0.54, 0.50]],
-            ],
-        },
-        'I' => Glyph {
-            w: 0.34,
-            strokes: &[
-                &[[0.17, 0.06], [0.17, 0.95]],
-                &[[0.06, 0.06], [0.28, 0.06]],
-                &[[0.06, 0.95], [0.28, 0.95]],
-            ],
-        },
-        'J' => Glyph {
-            w: 0.54,
-            strokes: &[&[
-                [0.44, 0.06],
-                [0.44, 0.72],
-                [0.38, 0.88],
-                [0.25, 0.96],
-                [0.12, 0.90],
-                [0.07, 0.78],
-            ]],
-        },
-        'K' => Glyph {
-            w: 0.62,
-            strokes: &[
-                &[[0.10, 0.06], [0.10, 0.95]],
-                &[[0.54, 0.06], [0.12, 0.54]],
-                &[[0.24, 0.42], [0.56, 0.95]],
-            ],
-        },
-        'L' => Glyph {
-            w: 0.54,
-            strokes: &[&[[0.10, 0.06], [0.10, 0.95], [0.50, 0.95]]],
-        },
-        'M' => Glyph {
-            w: 0.80,
-            strokes: &[&[
-                [0.08, 0.95],
-                [0.10, 0.06],
-                [0.40, 0.64],
-                [0.70, 0.06],
-                [0.72, 0.95],
-            ]],
-        },
-        'N' => Glyph {
-            w: 0.66,
-            strokes: &[&[[0.10, 0.95], [0.10, 0.06], [0.56, 0.95], [0.56, 0.06]]],
-        },
-        'O' => Glyph {
-            w: 0.70,
-            strokes: &[&[
-                [0.35, 0.05],
-                [0.17, 0.14],
-                [0.08, 0.36],
-                [0.08, 0.66],
-                [0.18, 0.88],
-                [0.35, 0.96],
-                [0.52, 0.88],
-                [0.62, 0.66],
-                [0.62, 0.36],
-                [0.53, 0.14],
-                [0.35, 0.05],
-            ]],
-        },
-        'P' => Glyph {
-            w: 0.62,
-            strokes: &[&[
-                [0.10, 0.95],
-                [0.10, 0.06],
-                [0.38, 0.06],
-                [0.52, 0.14],
-                [0.56, 0.29],
-                [0.50, 0.44],
-                [0.36, 0.51],
-                [0.10, 0.51],
-            ]],
-        },
-        'Q' => Glyph {
-            w: 0.70,
-            strokes: &[
-                &[
-                    [0.35, 0.05],
-                    [0.17, 0.14],
-                    [0.08, 0.36],
-                    [0.08, 0.66],
-                    [0.18, 0.88],
-                    [0.35, 0.96],
-                    [0.52, 0.88],
-                    [0.62, 0.66],
-                    [0.62, 0.36],
-                    [0.53, 0.14],
-                    [0.35, 0.05],
-                ],
-                &[[0.42, 0.72], [0.62, 0.97]],
-            ],
-        },
-        'R' => Glyph {
-            w: 0.64,
-            strokes: &[
-                &[
-                    [0.10, 0.95],
-                    [0.10, 0.06],
-                    [0.39, 0.06],
-                    [0.53, 0.14],
-                    [0.56, 0.29],
-                    [0.49, 0.44],
-                    [0.35, 0.50],
-                    [0.10, 0.50],
-                ],
-                &[[0.33, 0.50], [0.57, 0.95]],
-            ],
-        },
-        'S' => Glyph {
-            w: 0.66,
-            strokes: &[&[
-                [0.58, 0.16],
-                [0.48, 0.06],
-                [0.30, 0.04],
-                [0.14, 0.10],
-                [0.08, 0.23],
-                [0.14, 0.38],
-                [0.33, 0.47],
-                [0.52, 0.56],
-                [0.60, 0.70],
-                [0.56, 0.86],
-                [0.42, 0.96],
-                [0.22, 0.96],
-                [0.08, 0.86],
-            ]],
-        },
-        'T' => Glyph {
-            w: 0.62,
-            strokes: &[&[[0.06, 0.06], [0.56, 0.06]], &[[0.31, 0.06], [0.31, 0.95]]],
-        },
-        'U' => Glyph {
-            w: 0.66,
-            strokes: &[&[
-                [0.10, 0.06],
-                [0.10, 0.68],
-                [0.17, 0.87],
-                [0.33, 0.96],
-                [0.49, 0.87],
-                [0.56, 0.68],
-                [0.56, 0.06],
-            ]],
-        },
-        'V' => Glyph {
-            w: 0.66,
-            strokes: &[&[[0.06, 0.06], [0.33, 0.95], [0.60, 0.06]]],
-        },
-        'W' => Glyph {
-            w: 0.84,
-            strokes: &[&[
-                [0.05, 0.06],
-                [0.21, 0.95],
-                [0.42, 0.36],
-                [0.63, 0.95],
-                [0.79, 0.06],
-            ]],
-        },
-        'X' => Glyph {
-            w: 0.64,
-            strokes: &[&[[0.08, 0.06], [0.56, 0.95]], &[[0.56, 0.06], [0.08, 0.95]]],
-        },
-        'Y' => Glyph {
-            w: 0.64,
-            strokes: &[
-                &[[0.06, 0.06], [0.32, 0.50], [0.58, 0.06]],
-                &[[0.32, 0.50], [0.32, 0.95]],
-            ],
-        },
-        'Z' => Glyph {
-            w: 0.60,
-            strokes: &[&[[0.08, 0.06], [0.52, 0.06], [0.08, 0.95], [0.52, 0.95]]],
-        },
-        // Lowercase glyphs used in "SwanStation" and "PCSX ReARMed".
-        'w' => Glyph {
-            w: 0.80,
-            strokes: &[&[
-                [0.04, 0.38],
-                [0.18, 0.95],
-                [0.38, 0.48],
-                [0.56, 0.95],
-                [0.74, 0.38],
-            ]],
-        },
-        'a' => Glyph {
-            w: 0.60,
-            strokes: &[
-                &[
-                    [0.50, 0.48],
-                    [0.40, 0.37],
-                    [0.22, 0.38],
-                    [0.09, 0.52],
-                    [0.07, 0.72],
-                    [0.16, 0.90],
-                    [0.32, 0.96],
-                    [0.46, 0.88],
-                    [0.51, 0.72],
-                ],
-                &[[0.51, 0.38], [0.52, 0.95]],
-            ],
-        },
-        'n' => Glyph {
-            w: 0.58,
-            strokes: &[
-                &[[0.09, 0.38], [0.09, 0.95]],
-                &[
-                    [0.09, 0.54],
-                    [0.20, 0.39],
-                    [0.36, 0.38],
-                    [0.48, 0.48],
-                    [0.50, 0.66],
-                    [0.50, 0.95],
-                ],
-            ],
-        },
-        't' => Glyph {
-            w: 0.44,
-            strokes: &[
-                &[[0.22, 0.14], [0.22, 0.84], [0.29, 0.95], [0.40, 0.94]],
-                &[[0.06, 0.38], [0.38, 0.38]],
-            ],
-        },
-        'i' => Glyph {
-            w: 0.26,
-            strokes: &[&[[0.13, 0.39], [0.13, 0.95]], &[[0.12, 0.14], [0.14, 0.19]]],
-        },
-        'o' => Glyph {
-            w: 0.60,
-            strokes: &[&[
-                [0.30, 0.37],
-                [0.15, 0.44],
-                [0.07, 0.62],
-                [0.10, 0.83],
-                [0.24, 0.95],
-                [0.41, 0.94],
-                [0.53, 0.80],
-                [0.54, 0.58],
-                [0.45, 0.42],
-                [0.30, 0.37],
-            ]],
-        },
-        'e' => Glyph {
-            w: 0.58,
-            strokes: &[&[
-                [0.09, 0.64],
-                [0.52, 0.64],
-                [0.51, 0.48],
-                [0.41, 0.38],
-                [0.24, 0.38],
-                [0.11, 0.49],
-                [0.08, 0.70],
-                [0.16, 0.89],
-                [0.32, 0.96],
-                [0.48, 0.90],
-            ]],
-        },
-        'd' => Glyph {
-            w: 0.60,
-            strokes: &[
-                &[
-                    [0.50, 0.50],
-                    [0.39, 0.38],
-                    [0.21, 0.39],
-                    [0.09, 0.54],
-                    [0.08, 0.76],
-                    [0.18, 0.92],
-                    [0.34, 0.96],
-                    [0.48, 0.87],
-                ],
-                &[[0.51, 0.05], [0.51, 0.95]],
-            ],
-        },
-        // Digits for game titles (e.g. "RESIDENT EVIL 2", "GRAN TURISMO 2", "TEKKEN 3").
-        '0' => Glyph {
-            w: 0.62,
-            strokes: &[&[
-                [0.31, 0.06],
-                [0.15, 0.16],
-                [0.08, 0.40],
-                [0.08, 0.64],
-                [0.15, 0.86],
-                [0.31, 0.95],
-                [0.47, 0.86],
-                [0.54, 0.64],
-                [0.54, 0.40],
-                [0.47, 0.16],
-                [0.31, 0.06],
-            ]],
-        },
-        '1' => Glyph {
-            w: 0.44,
-            strokes: &[
-                &[[0.12, 0.24], [0.25, 0.06], [0.25, 0.95]],
-                &[[0.10, 0.95], [0.38, 0.95]],
-            ],
-        },
-        '2' => Glyph {
-            w: 0.60,
-            strokes: &[&[
-                [0.09, 0.24],
-                [0.18, 0.09],
-                [0.34, 0.06],
-                [0.49, 0.14],
-                [0.52, 0.30],
-                [0.42, 0.48],
-                [0.08, 0.95],
-                [0.54, 0.95],
-            ]],
-        },
-        '3' => Glyph {
-            w: 0.60,
-            strokes: &[
-                &[
-                    [0.10, 0.18],
-                    [0.22, 0.06],
-                    [0.38, 0.06],
-                    [0.50, 0.16],
-                    [0.50, 0.34],
-                    [0.38, 0.46],
-                    [0.24, 0.48],
-                ],
-                &[
-                    [0.38, 0.46],
-                    [0.52, 0.58],
-                    [0.52, 0.80],
-                    [0.40, 0.94],
-                    [0.22, 0.95],
-                    [0.09, 0.84],
-                ],
-            ],
-        },
-        '4' => Glyph {
-            w: 0.62,
-            strokes: &[&[[0.44, 0.95], [0.44, 0.06], [0.07, 0.66], [0.56, 0.66]]],
-        },
-        '5' => Glyph {
-            w: 0.60,
-            strokes: &[&[
-                [0.50, 0.06],
-                [0.13, 0.06],
-                [0.10, 0.46],
-                [0.26, 0.38],
-                [0.44, 0.42],
-                [0.54, 0.58],
-                [0.52, 0.80],
-                [0.38, 0.95],
-                [0.20, 0.95],
-                [0.08, 0.84],
-            ]],
-        },
-        '6' => Glyph {
-            w: 0.60,
-            strokes: &[&[
-                [0.48, 0.14],
-                [0.34, 0.06],
-                [0.18, 0.14],
-                [0.09, 0.38],
-                [0.09, 0.72],
-                [0.18, 0.92],
-                [0.36, 0.95],
-                [0.50, 0.84],
-                [0.52, 0.64],
-                [0.42, 0.48],
-                [0.24, 0.46],
-                [0.09, 0.58],
-            ]],
-        },
-        '7' => Glyph {
-            w: 0.58,
-            strokes: &[&[[0.08, 0.06], [0.52, 0.06], [0.22, 0.95]]],
-        },
-        '8' => Glyph {
-            w: 0.62,
-            strokes: &[&[
-                [0.31, 0.46],
-                [0.16, 0.38],
-                [0.12, 0.22],
-                [0.20, 0.08],
-                [0.31, 0.05],
-                [0.42, 0.08],
-                [0.50, 0.22],
-                [0.46, 0.38],
-                [0.31, 0.46],
-                [0.14, 0.58],
-                [0.10, 0.78],
-                [0.20, 0.93],
-                [0.31, 0.96],
-                [0.42, 0.93],
-                [0.52, 0.78],
-                [0.48, 0.58],
-                [0.31, 0.46],
-            ]],
-        },
-        '9' => Glyph {
-            w: 0.60,
-            strokes: &[&[
-                [0.51, 0.42],
-                [0.38, 0.54],
-                [0.20, 0.52],
-                [0.09, 0.36],
-                [0.11, 0.16],
-                [0.26, 0.06],
-                [0.44, 0.10],
-                [0.52, 0.30],
-                [0.52, 0.64],
-                [0.43, 0.86],
-                [0.28, 0.95],
-                [0.13, 0.88],
-            ]],
-        },
-        // Punctuation.
-        ':' => Glyph {
-            w: 0.28,
-            strokes: &[&[[0.14, 0.32], [0.14, 0.38]], &[[0.14, 0.74], [0.14, 0.80]]],
-        },
-        '-' => Glyph {
-            w: 0.44,
-            strokes: &[&[[0.08, 0.52], [0.36, 0.52]]],
-        },
-        '.' => Glyph {
-            w: 0.26,
-            strokes: &[&[[0.13, 0.86], [0.13, 0.92]]],
-        },
-        ',' => Glyph {
-            w: 0.28,
-            strokes: &[&[[0.15, 0.82], [0.11, 0.98]]],
-        },
-        '\'' => Glyph {
-            w: 0.24,
-            strokes: &[&[[0.12, 0.08], [0.11, 0.28]]],
-        },
-        '!' => Glyph {
-            w: 0.28,
-            strokes: &[&[[0.14, 0.06], [0.14, 0.68]], &[[0.14, 0.86], [0.14, 0.93]]],
-        },
-        '?' => Glyph {
-            w: 0.56,
-            strokes: &[
-                &[
-                    [0.10, 0.22],
-                    [0.20, 0.08],
-                    [0.38, 0.07],
-                    [0.48, 0.20],
-                    [0.44, 0.38],
-                    [0.28, 0.52],
-                    [0.28, 0.68],
-                ],
-                &[[0.28, 0.86], [0.28, 0.93]],
-            ],
-        },
-        '/' => Glyph {
-            w: 0.46,
-            strokes: &[&[[0.38, 0.06], [0.08, 0.95]]],
-        },
-        '+' => Glyph {
-            w: 0.56,
-            strokes: &[&[[0.28, 0.24], [0.28, 0.78]], &[[0.06, 0.51], [0.50, 0.51]]],
-        },
-        '&' => Glyph {
-            w: 0.70,
-            strokes: &[&[
-                [0.62, 0.94],
-                [0.16, 0.34],
-                [0.15, 0.16],
-                [0.28, 0.06],
-                [0.42, 0.14],
-                [0.40, 0.32],
-                [0.10, 0.64],
-                [0.12, 0.86],
-                [0.28, 0.95],
-                [0.48, 0.84],
-                [0.60, 0.58],
-            ]],
-        },
-        '(' => Glyph {
-            w: 0.36,
-            strokes: &[&[
-                [0.28, 0.06],
-                [0.14, 0.28],
-                [0.10, 0.50],
-                [0.14, 0.74],
-                [0.28, 0.95],
-            ]],
-        },
-        ')' => Glyph {
-            w: 0.36,
-            strokes: &[&[
-                [0.08, 0.06],
-                [0.22, 0.28],
-                [0.26, 0.50],
-                [0.22, 0.74],
-                [0.08, 0.95],
-            ]],
-        },
+        'A' => Glyph { w: 0.68, strokes: &[&[[0.06, 0.95], [0.34, 0.06], [0.62, 0.95]], &[[0.16, 0.66], [0.52, 0.66]],] },
+        'B' => Glyph { w: 0.64, strokes: &[&[[0.10, 0.95], [0.10, 0.06], [0.40, 0.06], [0.54, 0.14], [0.55, 0.30], [0.46, 0.44], [0.34, 0.48], [0.10, 0.48]], &[[0.34, 0.48], [0.50, 0.54], [0.58, 0.68], [0.56, 0.84], [0.42, 0.95], [0.10, 0.95]],] },
+        'C' => Glyph { w: 0.66, strokes: &[&[[0.58, 0.20], [0.46, 0.07], [0.28, 0.05], [0.13, 0.18], [0.06, 0.44], [0.08, 0.74], [0.20, 0.92], [0.38, 0.96], [0.54, 0.88], [0.60, 0.78]]] },
+        'D' => Glyph { w: 0.66, strokes: &[&[[0.10, 0.95], [0.10, 0.06], [0.34, 0.06], [0.50, 0.15], [0.59, 0.34], [0.60, 0.62], [0.51, 0.84], [0.35, 0.95], [0.10, 0.95]]] },
+        'E' => Glyph { w: 0.58, strokes: &[&[[0.52, 0.06], [0.10, 0.06], [0.10, 0.95], [0.54, 0.95]], &[[0.10, 0.49], [0.44, 0.49]],] },
+        'F' => Glyph { w: 0.56, strokes: &[&[[0.52, 0.06], [0.10, 0.06], [0.10, 0.95]], &[[0.10, 0.50], [0.43, 0.50]],] },
+        'G' => Glyph { w: 0.68, strokes: &[&[[0.60, 0.20], [0.48, 0.07], [0.30, 0.05], [0.14, 0.18], [0.06, 0.46], [0.09, 0.76], [0.22, 0.93], [0.40, 0.96], [0.56, 0.87], [0.60, 0.68], [0.60, 0.54], [0.36, 0.54]]] },
+        'H' => Glyph { w: 0.64, strokes: &[&[[0.10, 0.06], [0.10, 0.95]], &[[0.54, 0.06], [0.54, 0.95]], &[[0.10, 0.50], [0.54, 0.50]],] },
+        'I' => Glyph { w: 0.34, strokes: &[&[[0.17, 0.06], [0.17, 0.95]], &[[0.06, 0.06], [0.28, 0.06]], &[[0.06, 0.95], [0.28, 0.95]],] },
+        'J' => Glyph { w: 0.54, strokes: &[&[[0.44, 0.06], [0.44, 0.72], [0.38, 0.88], [0.25, 0.96], [0.12, 0.90], [0.07, 0.78]]] },
+        'K' => Glyph { w: 0.62, strokes: &[&[[0.10, 0.06], [0.10, 0.95]], &[[0.54, 0.06], [0.12, 0.54]], &[[0.24, 0.42], [0.56, 0.95]],] },
+        'L' => Glyph { w: 0.54, strokes: &[&[[0.10, 0.06], [0.10, 0.95], [0.50, 0.95]]] },
+        'M' => Glyph { w: 0.80, strokes: &[&[[0.08, 0.95], [0.10, 0.06], [0.40, 0.64], [0.70, 0.06], [0.72, 0.95]]] },
+        'N' => Glyph { w: 0.66, strokes: &[&[[0.10, 0.95], [0.10, 0.06], [0.56, 0.95], [0.56, 0.06]]] },
+        'O' => Glyph { w: 0.70, strokes: &[&[[0.35, 0.05], [0.17, 0.14], [0.08, 0.36], [0.08, 0.66], [0.18, 0.88], [0.35, 0.96], [0.52, 0.88], [0.62, 0.66], [0.62, 0.36], [0.53, 0.14], [0.35, 0.05]]] },
+        'P' => Glyph { w: 0.62, strokes: &[&[[0.10, 0.95], [0.10, 0.06], [0.38, 0.06], [0.52, 0.14], [0.56, 0.29], [0.50, 0.44], [0.36, 0.51], [0.10, 0.51]]] },
+        'Q' => Glyph { w: 0.70, strokes: &[&[[0.35, 0.05], [0.17, 0.14], [0.08, 0.36], [0.08, 0.66], [0.18, 0.88], [0.35, 0.96], [0.52, 0.88], [0.62, 0.66], [0.62, 0.36], [0.53, 0.14], [0.35, 0.05]], &[[0.42, 0.72], [0.62, 0.97]],] },
+        'R' => Glyph { w: 0.64, strokes: &[&[[0.10, 0.95], [0.10, 0.06], [0.39, 0.06], [0.53, 0.14], [0.56, 0.29], [0.49, 0.44], [0.35, 0.50], [0.10, 0.50]], &[[0.33, 0.50], [0.57, 0.95]],] },
+        'S' => Glyph { w: 0.66, strokes: &[&[[0.58, 0.16], [0.48, 0.06], [0.30, 0.04], [0.14, 0.10], [0.08, 0.23], [0.14, 0.38], [0.33, 0.47], [0.52, 0.56], [0.60, 0.70], [0.56, 0.86], [0.42, 0.96], [0.22, 0.96], [0.08, 0.86]]] },
+        'T' => Glyph { w: 0.62, strokes: &[&[[0.06, 0.06], [0.56, 0.06]], &[[0.31, 0.06], [0.31, 0.95]]] },
+        'U' => Glyph { w: 0.66, strokes: &[&[[0.10, 0.06], [0.10, 0.68], [0.17, 0.87], [0.33, 0.96], [0.49, 0.87], [0.56, 0.68], [0.56, 0.06]]] },
+        'V' => Glyph { w: 0.66, strokes: &[&[[0.06, 0.06], [0.33, 0.95], [0.60, 0.06]]] },
+        'W' => Glyph { w: 0.84, strokes: &[&[[0.05, 0.06], [0.21, 0.95], [0.42, 0.36], [0.63, 0.95], [0.79, 0.06]]] },
+        'X' => Glyph { w: 0.64, strokes: &[&[[0.08, 0.06], [0.56, 0.95]], &[[0.56, 0.06], [0.08, 0.95]]] },
+        'Y' => Glyph { w: 0.64, strokes: &[&[[0.06, 0.06], [0.32, 0.50], [0.58, 0.06]], &[[0.32, 0.50], [0.32, 0.95]],] },
+        'Z' => Glyph { w: 0.60, strokes: &[&[[0.08, 0.06], [0.52, 0.06], [0.08, 0.95], [0.52, 0.95]]] },
+        'w' => Glyph { w: 0.80, strokes: &[&[[0.04, 0.38], [0.18, 0.95], [0.38, 0.48], [0.56, 0.95], [0.74, 0.38]]] },
+        'a' => Glyph { w: 0.60, strokes: &[&[[0.50, 0.48], [0.40, 0.37], [0.22, 0.38], [0.09, 0.52], [0.07, 0.72], [0.16, 0.90], [0.32, 0.96], [0.46, 0.88], [0.51, 0.72]], &[[0.51, 0.38], [0.52, 0.95]],] },
+        'n' => Glyph { w: 0.58, strokes: &[&[[0.09, 0.38], [0.09, 0.95]], &[[0.09, 0.54], [0.20, 0.39], [0.36, 0.38], [0.48, 0.48], [0.50, 0.66], [0.50, 0.95]],] },
+        't' => Glyph { w: 0.44, strokes: &[&[[0.22, 0.14], [0.22, 0.84], [0.29, 0.95], [0.40, 0.94]], &[[0.06, 0.38], [0.38, 0.38]],] },
+        'i' => Glyph { w: 0.26, strokes: &[&[[0.13, 0.39], [0.13, 0.95]], &[[0.12, 0.14], [0.14, 0.19]]] },
+        'o' => Glyph { w: 0.60, strokes: &[&[[0.30, 0.37], [0.15, 0.44], [0.07, 0.62], [0.10, 0.83], [0.24, 0.95], [0.41, 0.94], [0.53, 0.80], [0.54, 0.58], [0.45, 0.42], [0.30, 0.37]]] },
+        'e' => Glyph { w: 0.58, strokes: &[&[[0.09, 0.64], [0.52, 0.64], [0.51, 0.48], [0.41, 0.38], [0.24, 0.38], [0.11, 0.49], [0.08, 0.70], [0.16, 0.89], [0.32, 0.96], [0.48, 0.90]]] },
+        'd' => Glyph { w: 0.60, strokes: &[&[[0.50, 0.50], [0.39, 0.38], [0.21, 0.39], [0.09, 0.54], [0.08, 0.76], [0.18, 0.92], [0.34, 0.96], [0.48, 0.87]], &[[0.51, 0.05], [0.51, 0.95]],] },
+        '0' => Glyph { w: 0.62, strokes: &[&[[0.31, 0.06], [0.15, 0.16], [0.08, 0.40], [0.08, 0.64], [0.15, 0.86], [0.31, 0.95], [0.47, 0.86], [0.54, 0.64], [0.54, 0.40], [0.47, 0.16], [0.31, 0.06]]] },
+        '1' => Glyph { w: 0.44, strokes: &[&[[0.12, 0.24], [0.25, 0.06], [0.25, 0.95]], &[[0.10, 0.95], [0.38, 0.95]],] },
+        '2' => Glyph { w: 0.60, strokes: &[&[[0.09, 0.24], [0.18, 0.09], [0.34, 0.06], [0.49, 0.14], [0.52, 0.30], [0.42, 0.48], [0.08, 0.95], [0.54, 0.95]]] },
+        '3' => Glyph { w: 0.60, strokes: &[&[[0.10, 0.18], [0.22, 0.06], [0.38, 0.06], [0.50, 0.16], [0.50, 0.34], [0.38, 0.46], [0.24, 0.48]], &[[0.38, 0.46], [0.52, 0.58], [0.52, 0.80], [0.40, 0.94], [0.22, 0.95], [0.09, 0.84]],] },
+        '4' => Glyph { w: 0.62, strokes: &[&[[0.44, 0.95], [0.44, 0.06], [0.07, 0.66], [0.56, 0.66]]] },
+        '5' => Glyph { w: 0.60, strokes: &[&[[0.50, 0.06], [0.13, 0.06], [0.10, 0.46], [0.26, 0.38], [0.44, 0.42], [0.54, 0.58], [0.52, 0.80], [0.38, 0.95], [0.20, 0.95], [0.08, 0.84]]] },
+        '6' => Glyph { w: 0.60, strokes: &[&[[0.48, 0.14], [0.34, 0.06], [0.18, 0.14], [0.09, 0.38], [0.09, 0.72], [0.18, 0.92], [0.36, 0.95], [0.50, 0.84], [0.52, 0.64], [0.42, 0.48], [0.24, 0.46], [0.09, 0.58]]] },
+        '7' => Glyph { w: 0.58, strokes: &[&[[0.08, 0.06], [0.52, 0.06], [0.22, 0.95]]] },
+        '8' => Glyph { w: 0.62, strokes: &[&[[0.31, 0.46], [0.16, 0.38], [0.12, 0.22], [0.20, 0.08], [0.31, 0.05], [0.42, 0.08], [0.50, 0.22], [0.46, 0.38], [0.31, 0.46], [0.14, 0.58], [0.10, 0.78], [0.20, 0.93], [0.31, 0.96], [0.42, 0.93], [0.52, 0.78], [0.48, 0.58], [0.31, 0.46]]] },
+        '9' => Glyph { w: 0.60, strokes: &[&[[0.51, 0.42], [0.38, 0.54], [0.20, 0.52], [0.09, 0.36], [0.11, 0.16], [0.26, 0.06], [0.44, 0.10], [0.52, 0.30], [0.52, 0.64], [0.43, 0.86], [0.28, 0.95], [0.13, 0.88]]] },
+        ':' => Glyph { w: 0.28, strokes: &[&[[0.14, 0.32], [0.14, 0.38]], &[[0.14, 0.74], [0.14, 0.80]]] },
+        '-' => Glyph { w: 0.44, strokes: &[&[[0.08, 0.52], [0.36, 0.52]]] },
+        '.' => Glyph { w: 0.26, strokes: &[&[[0.13, 0.86], [0.13, 0.92]]] },
+        ',' => Glyph { w: 0.28, strokes: &[&[[0.15, 0.82], [0.11, 0.98]]] },
+        '\'' => Glyph { w: 0.24, strokes: &[&[[0.12, 0.08], [0.11, 0.28]]] },
+        '!' => Glyph { w: 0.28, strokes: &[&[[0.14, 0.06], [0.14, 0.68]], &[[0.14, 0.86], [0.14, 0.93]]] },
+        '?' => Glyph { w: 0.56, strokes: &[&[[0.10, 0.22], [0.20, 0.08], [0.38, 0.07], [0.48, 0.20], [0.44, 0.38], [0.28, 0.52], [0.28, 0.68]], &[[0.28, 0.86], [0.28, 0.93]],] },
+        '/' => Glyph { w: 0.46, strokes: &[&[[0.38, 0.06], [0.08, 0.95]]] },
+        '+' => Glyph { w: 0.56, strokes: &[&[[0.28, 0.24], [0.28, 0.78]], &[[0.06, 0.51], [0.50, 0.51]]] },
+        '&' => Glyph { w: 0.70, strokes: &[&[[0.62, 0.94], [0.16, 0.34], [0.15, 0.16], [0.28, 0.06], [0.42, 0.14], [0.40, 0.32], [0.10, 0.64], [0.12, 0.86], [0.28, 0.95], [0.48, 0.84], [0.60, 0.58]]] },
+        '(' => Glyph { w: 0.36, strokes: &[&[[0.28, 0.06], [0.14, 0.28], [0.10, 0.50], [0.14, 0.74], [0.28, 0.95]]] },
+        ')' => Glyph { w: 0.36, strokes: &[&[[0.08, 0.06], [0.22, 0.28], [0.26, 0.50], [0.22, 0.74], [0.08, 0.95]]] },
         ' ' => SPACE,
         other => {
             let up = other.to_ascii_uppercase();
-            if up != other {
-                glyph(up)
-            } else {
-                SPACE
-            }
+            if up != other { glyph(up) } else { SPACE }
         }
     }
 }
@@ -1396,19 +849,22 @@ pub fn disc_tex_size() -> u32 {
 /// - permanently etched upside-down bottom middle-track game title (non-glowing cool silver),
 /// - both core tracks' non-glowing dim matte slate-grey etchings.
 pub fn render_underside_base(title: &str, tex_size: u32) -> CartFace {
-    let mut rgba = {
+    let mut rgba = if px(DISC_SIZE) == tex_size {
         let raw = home::board_rgba(HomeMould::Psx, false);
-        let cur = px(DISC_SIZE);
-        if cur == tex_size && raw.len() == (tex_size * tex_size * 4) as usize {
+        if raw.len() == (tex_size * tex_size * 4) as usize {
             raw
         } else {
             let (decoded, sw, sh) = crate::art::decode_png_bytes(HomeMould::Psx.art().board)
                 .expect("psx_board.png decodes");
-            if (sw, sh) == (tex_size, tex_size) {
-                decoded
-            } else {
-                crate::native_assets::resample(&decoded, sw, sh, tex_size, tex_size)
-            }
+            crate::native_assets::resample(&decoded, sw, sh, tex_size, tex_size)
+        }
+    } else {
+        let (decoded, sw, sh) = crate::art::decode_png_bytes(HomeMould::Psx.art().board)
+            .expect("psx_board.png decodes");
+        if (sw, sh) == (tex_size, tex_size) {
+            decoded
+        } else {
+            crate::native_assets::resample(&decoded, sw, sh, tex_size, tex_size)
         }
     };
 
@@ -1467,7 +923,8 @@ pub fn render_core_track_glowing(core_idx: usize, tex_size: u32) -> CartFace {
 }
 
 /// Render a single burn frame for `core_idx` at `progress` (`0..=1`) onto a fresh
-/// transparent `tex_size x tex_size` buffer (used both by incremental diffing and tests).
+/// transparent `tex_size x tex_size` buffer (tests).
+#[cfg(test)]
 pub fn render_burn_frame(core_idx: usize, progress: f32, tex_size: u32) -> Vec<u8> {
     let mut rgba = vec![0u8; (tex_size * tex_size * 4) as usize];
     let strokes = build_core_strokes(core_idx);
@@ -1496,12 +953,11 @@ pub struct BurnPatch {
     pub rgba: Vec<u8>,
 }
 
-/// Precomputed incremental patches and laser tip positions for burning one core.
+/// Precomputed incremental patches for burning one core.
 #[derive(Clone, Debug)]
 pub struct BurnReveal {
     pub size: u32,
     pub patches: Vec<BurnPatch>,
-    pub tips: Vec<[f32; 2]>,
 }
 
 impl BurnReveal {
@@ -1553,7 +1009,9 @@ impl BurnReveal {
         }
     }
 
-    /// Build all `steps` incremental patches + laser tip positions for `core_idx`.
+    /// Build all `steps` incremental patches for `core_idx` by maintaining a
+    /// running distance field across steps and only re-rendering the newly added
+    /// segments plus the hot-trail window.
     pub fn build(core_idx: usize, tex_size: u32, steps: usize) -> Self {
         let steps = steps.max(1);
         let strokes = build_core_strokes(core_idx);
@@ -1562,29 +1020,330 @@ impl BurnReveal {
         let mut prev = vec![0u8; len];
         let mut cur = vec![0u8; len];
         let mut patches = Vec::with_capacity(steps);
-        let mut tips = Vec::with_capacity(steps);
+
+        if strokes.total_len <= 0.0 || strokes.strokes.is_empty() {
+            let empty = BurnPatch {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+                rgba: Vec::new(),
+            };
+            patches.resize(steps, empty);
+            return BurnReveal {
+                size: tex_size,
+                patches,
+            };
+        }
+
+        let scale = tex_size as f32 / DISC_SIZE as f32;
+        let inv = 1.0 / scale;
+        let aa = 0.65 * inv;
+        let trail_len = (strokes.total_len * 0.14).max(22.0);
+        let max_r_any = style.max_radius().max(4.4) + aa;
+
+        // Compute tight bounding box across all strokes once.
+        let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
+        let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for s in &strokes.strokes {
+            for p in &s.pts {
+                min_x = min_x.min(p[0]);
+                max_x = max_x.max(p[0]);
+                min_y = min_y.min(p[1]);
+                max_y = max_y.max(p[1]);
+            }
+        }
+        let bx0 = ((min_x - max_r_any) * scale).floor().max(0.0) as u32;
+        let by0 = ((min_y - max_r_any) * scale).floor().max(0.0) as u32;
+        let bx1 = ((max_x + max_r_any) * scale).ceil().min(tex_size as f32) as u32;
+        let by1 = ((max_y + max_r_any) * scale).ceil().min(tex_size as f32) as u32;
+        let bw = (bx1.saturating_sub(bx0)) as usize;
+        let bh = (by1.saturating_sub(by0)) as usize;
+
+        let mut dist_sq = vec![f32::INFINITY; bw * bh];
+        let mut heat_field = vec![0.0f32; bw * bh];
+        let mut prev_dirty = vec![false; bw * bh];
+        let mut prev_heat_active = Vec::<usize>::new();
+
+        let half_w = style.width * 0.5;
+        let core_half_w = style.core_width * 0.5;
+        let body_a = style.body[3] as f32 / 255.0;
+        let core_a = style.core[3] as f32 / 255.0;
+        let glow_a = style.glow[3] as f32 / 255.0;
+
+        let mut prev_target = 0.0f32;
 
         for step in 0..steps {
             let progress = (step + 1) as f32 / steps as f32;
-            cur.fill(0);
-            rasterize_strokes(
-                &mut cur,
-                tex_size,
-                &strokes,
-                progress,
-                style,
-                (R_PRINT_IN, R_PRINT_OUT),
-                true,
-            );
-            patches.push(Self::diff_patch(&prev, &cur, tex_size));
-            tips.push(sample_stroke_tip(&strokes, progress));
-            std::mem::swap(&mut prev, &mut cur);
+            let target = progress * strokes.total_len;
+            let trail_amp = if progress > 0.0 && progress < 1.0 {
+                ((1.0 - progress) / 0.08).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let max_r = style
+                .max_radius()
+                .max(if trail_amp > 0.0 { 4.4 } else { 0.0 })
+                + aa;
+            let max_r_sq = max_r * max_r;
+            let heat_min_dist = target - trail_len;
+
+            // Clear heat values from the previous step only where they were written.
+            for &idx in &prev_heat_active {
+                heat_field[idx] = 0.0;
+            }
+            let mut next_heat_active = Vec::new();
+            let mut dirty_indices = Vec::new();
+
+            // 1. Update running dist_sq for newly added segment portions (prev_target..=target].
+            //    And recompute heat_field only for segments inside the trailing window.
+            for s in &strokes.strokes {
+                if target <= s.start_dist {
+                    break;
+                }
+                let local_end = (target - s.start_dist).min(s.len);
+                let local_prev = (prev_target - s.start_dist).max(0.0);
+                let need_dist =
+                    s.end_dist > prev_target || s.pts.len() == 1 && prev_target <= s.start_dist;
+                let need_heat = trail_amp > 0.0 && s.end_dist >= heat_min_dist;
+                if !need_dist && !need_heat {
+                    continue;
+                }
+
+                if s.pts.len() == 1 {
+                    let p = s.pts[0];
+                    let heat = if trail_amp > 0.0 {
+                        (1.0 - (target - s.end_dist).max(0.0) / trail_len).clamp(0.0, 1.0)
+                            * trail_amp
+                    } else {
+                        0.0
+                    };
+                    let sx0 = ((p[0] - max_r) * scale).floor().max(bx0 as f32) as u32;
+                    let sy0 = ((p[1] - max_r) * scale).floor().max(by0 as f32) as u32;
+                    let sx1 = ((p[0] + max_r) * scale).ceil().min(bx1 as f32) as u32;
+                    let sy1 = ((p[1] + max_r) * scale).ceil().min(by1 as f32) as u32;
+                    for y in sy0..sy1 {
+                        let ly = (y as f32 + 0.5) * inv;
+                        let row = (y - by0) as usize * bw;
+                        for x in sx0..sx1 {
+                            let lx = (x as f32 + 0.5) * inv;
+                            let d2 = dist_sq_point_segment(lx, ly, p[0], p[1], p[0], p[1]);
+                            if d2 < max_r_sq {
+                                let idx = row + (x - bx0) as usize;
+                                if need_dist && d2 < dist_sq[idx] {
+                                    dist_sq[idx] = d2;
+                                    dirty_indices.push(idx);
+                                }
+                                if heat > 0.001 {
+                                    let d = d2.sqrt();
+                                    let h_cov = (1.0 - smoothstep(0.0, 4.3, d)) * heat;
+                                    if h_cov > heat_field[idx] {
+                                        if heat_field[idx] == 0.0 {
+                                            next_heat_active.push(idx);
+                                        }
+                                        heat_field[idx] = h_cov;
+                                        dirty_indices.push(idx);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                for j in 1..s.pts.len() {
+                    let c0 = s.cum[j - 1];
+                    let c1 = s.cum[j];
+                    if local_end < c0 {
+                        break;
+                    }
+                    let seg_end_d = if local_end >= c1 {
+                        s.start_dist + c1
+                    } else {
+                        target
+                    };
+                    let seg_need_dist = c1 >= local_prev;
+                    let seg_need_heat = trail_amp > 0.0 && seg_end_d >= heat_min_dist;
+                    if !seg_need_dist && !seg_need_heat {
+                        continue;
+                    }
+                    let a = s.pts[j - 1];
+                    let b_raw = s.pts[j];
+                    let (bx, by) = if local_end >= c1 {
+                        (b_raw[0], b_raw[1])
+                    } else {
+                        let seg_len = (c1 - c0).max(1e-4);
+                        let t = ((local_end - c0) / seg_len).clamp(0.0, 1.0);
+                        (a[0] + (b_raw[0] - a[0]) * t, a[1] + (b_raw[1] - a[1]) * t)
+                    };
+                    let heat = if trail_amp > 0.0 {
+                        let h = (1.0 - (target - seg_end_d).max(0.0) / trail_len).clamp(0.0, 1.0);
+                        h * h * trail_amp
+                    } else {
+                        0.0
+                    };
+                    let sx0 = ((a[0].min(bx) - max_r) * scale).floor().max(bx0 as f32) as u32;
+                    let sy0 = ((a[1].min(by) - max_r) * scale).floor().max(by0 as f32) as u32;
+                    let sx1 = ((a[0].max(bx) + max_r) * scale).ceil().min(bx1 as f32) as u32;
+                    let sy1 = ((a[1].max(by) + max_r) * scale).ceil().min(by1 as f32) as u32;
+                    for y in sy0..sy1 {
+                        let ly = (y as f32 + 0.5) * inv;
+                        let row = (y - by0) as usize * bw;
+                        for x in sx0..sx1 {
+                            let lx = (x as f32 + 0.5) * inv;
+                            let d2 = dist_sq_point_segment(lx, ly, a[0], a[1], bx, by);
+                            if d2 < max_r_sq {
+                                let idx = row + (x - bx0) as usize;
+                                if seg_need_dist && d2 < dist_sq[idx] {
+                                    dist_sq[idx] = d2;
+                                    dirty_indices.push(idx);
+                                }
+                                if heat > 0.001 {
+                                    let d = d2.sqrt();
+                                    let h_cov = (1.0 - smoothstep(0.0, 4.3, d)) * heat;
+                                    if h_cov > heat_field[idx] {
+                                        if heat_field[idx] == 0.0 {
+                                            next_heat_active.push(idx);
+                                        }
+                                        heat_field[idx] = h_cov;
+                                        dirty_indices.push(idx);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if local_end < c1 {
+                        break;
+                    }
+                }
+            }
+
+            // Include pixels whose previous heat needs to cool down / update.
+            let mut touch = Vec::with_capacity(prev_heat_active.len() + dirty_indices.len());
+            for &idx in &prev_heat_active {
+                if !prev_dirty[idx] {
+                    prev_dirty[idx] = true;
+                    touch.push(idx);
+                }
+            }
+            for &idx in &dirty_indices {
+                if !prev_dirty[idx] {
+                    prev_dirty[idx] = true;
+                    touch.push(idx);
+                }
+            }
+
+            // Recompute exact RGBA only for touched pixels.
+            for &idx in &touch {
+                prev_dirty[idx] = false;
+                let lx_i = (idx % bw) as u32;
+                let ly_i = (idx / bw) as u32;
+                let x = bx0 + lx_i;
+                let y = by0 + ly_i;
+                let px_i = ((y * tex_size + x) * 4) as usize;
+                let dst = &mut cur[px_i..px_i + 4];
+                dst.copy_from_slice(&[0, 0, 0, 0]);
+                let d2 = dist_sq[idx];
+                if !d2.is_finite() {
+                    continue;
+                }
+                let lx = (x as f32 + 0.5) * inv;
+                let ly = (y as f32 + 0.5) * inv;
+                let clip = annulus_mask(lx, ly, R_PRINT_IN, R_PRINT_OUT, aa);
+                if clip <= 0.001 {
+                    continue;
+                }
+                let d = d2.sqrt();
+                if glow_a > 0.0 && d < style.glow_radius {
+                    let g = (1.0 - d / style.glow_radius).powf(1.65);
+                    blend_over(
+                        dst,
+                        style.glow[0] as f32,
+                        style.glow[1] as f32,
+                        style.glow[2] as f32,
+                        glow_a * g * clip,
+                    );
+                }
+                if d < half_w + aa {
+                    let cov = (1.0 - smoothstep(half_w - aa, half_w + aa, d)) * clip;
+                    blend_over(
+                        dst,
+                        style.body[0] as f32,
+                        style.body[1] as f32,
+                        style.body[2] as f32,
+                        body_a * cov,
+                    );
+                }
+                if core_a > 0.0 && d < core_half_w + aa {
+                    let cov = (1.0 - smoothstep(core_half_w - aa, core_half_w + aa, d)) * clip;
+                    blend_over(
+                        dst,
+                        style.core[0] as f32,
+                        style.core[1] as f32,
+                        style.core[2] as f32,
+                        core_a * cov,
+                    );
+                }
+                let h = heat_field[idx] * clip;
+                if h > 0.002 {
+                    blend_over(dst, 56.0, 214.0, 255.0, 0.58 * h);
+                    if d < 1.55 + aa {
+                        let c_cov = (1.0 - smoothstep(1.25 - aa, 1.25 + aa, d)) * h;
+                        blend_over(dst, 242.0, 254.0, 255.0, 0.96 * c_cov);
+                    }
+                }
+            }
+
+            // Build tight diff patch directly from touched pixels.
+            let (mut x0, mut y0, mut x1, mut y1) = (tex_size, tex_size, 0u32, 0u32);
+            for &idx in &touch {
+                let x = bx0 + (idx % bw) as u32;
+                let y = by0 + (idx / bw) as u32;
+                let px_i = ((y * tex_size + x) * 4) as usize;
+                if prev[px_i..px_i + 4] != cur[px_i..px_i + 4] {
+                    x0 = x0.min(x);
+                    x1 = x1.max(x + 1);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y + 1);
+                }
+            }
+            let patch = if x1 > x0 && y1 > y0 {
+                let (pw, ph) = (x1 - x0, y1 - y0);
+                let mut rgba = Vec::with_capacity((pw * ph * 4) as usize);
+                for y in y0..y1 {
+                    let from = ((y * tex_size + x0) * 4) as usize;
+                    rgba.extend_from_slice(&cur[from..from + (pw * 4) as usize]);
+                }
+                BurnPatch {
+                    x: x0,
+                    y: y0,
+                    w: pw,
+                    h: ph,
+                    rgba,
+                }
+            } else {
+                BurnPatch {
+                    x: 0,
+                    y: 0,
+                    w: 0,
+                    h: 0,
+                    rgba: Vec::new(),
+                }
+            };
+            for &idx in &touch {
+                let x = bx0 + (idx % bw) as u32;
+                let y = by0 + (idx / bw) as u32;
+                let px_i = ((y * tex_size + x) * 4) as usize;
+                prev[px_i..px_i + 4].copy_from_slice(&cur[px_i..px_i + 4]);
+            }
+            patches.push(patch);
+            prev_heat_active = next_heat_active;
+            prev_target = target;
         }
 
         BurnReveal {
             size: tex_size,
             patches,
-            tips,
         }
     }
 
@@ -1597,7 +1356,8 @@ impl BurnReveal {
         ((progress.clamp(0.0, 1.0) * self.patches.len() as f32).floor() as usize).min(max_idx)
     }
 
-    /// Apply patch `p` onto a CPU RGBA buffer (for tests and offline verification).
+    /// Apply patch `p` onto a CPU RGBA buffer (for tests).
+    #[cfg(test)]
     pub fn apply_patch(buf: &mut [u8], size: u32, p: &BurnPatch) {
         if p.w == 0 || p.h == 0 {
             return;
@@ -1677,109 +1437,6 @@ pub fn spin_sheen_face(tex_size: u32) -> CartFace {
         rgba,
         w: DISC_SIZE,
         h: DISC_SIZE,
-    }
-}
-
-/// Top-right Option 1 gunmetal optical emitter pod sprite (support arm +
-/// rounded gunmetal housing with cyan rim + dark lens bezel at `EMITTER_LENS_LOCAL`).
-pub fn emitter_pod_face() -> CartFace {
-    let (w, h) = (px(EMITTER_W), px(EMITTER_H));
-    let scale = w as f32 / EMITTER_W as f32;
-    let inv = 1.0 / scale;
-    let aa = 0.7 * inv;
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-
-    // Arm goes from sleek pivot cap (84, 13) into pod body (48, 36).
-    let (arm_ax, arm_ay) = (84.0f32, 13.0f32);
-    let (arm_bx, arm_by) = (48.0f32, 36.0f32);
-    // Pod rounded rectangle centered at (41, 40), half-extents (22, 16), corner r=7.
-    let (pcx, pcy, phx, phy, pr) = (41.0f32, 40.0f32, 22.0f32, 16.0f32, 7.0f32);
-    let (lx, ly) = (EMITTER_LENS_LOCAL[0], EMITTER_LENS_LOCAL[1]);
-
-    for y in 0..h {
-        let py = (y as f32 + 0.5) * inv;
-        for x in 0..w {
-            let px_l = (x as f32 + 0.5) * inv;
-            let idx = ((y * w + x) * 4) as usize;
-            let dst = &mut rgba[idx..idx + 4];
-
-            // 1. Support arm + finished metallic pivot hub at its outer end.
-            let arm_d = dist_sq_point_segment(px_l, py, arm_ax, arm_ay, arm_bx, arm_by).sqrt();
-            if arm_d < 4.6 + aa {
-                let cov = 1.0 - smoothstep(4.2 - aa, 4.2 + aa, arm_d);
-                let hi = 1.0 - smoothstep(1.2, 3.8, arm_d);
-                blend_over(
-                    dst,
-                    51.0 + 36.0 * hi,
-                    65.0 + 44.0 * hi,
-                    85.0 + 48.0 * hi,
-                    cov,
-                );
-            }
-            let pivot_d = (px_l - arm_ax).hypot(py - arm_ay);
-            if pivot_d < 7.2 + aa {
-                let cov = 1.0 - smoothstep(6.6 - aa, 6.6 + aa, pivot_d);
-                blend_over(dst, 30.0, 41.0, 59.0, cov);
-                let ring_d = (pivot_d - 5.4).abs();
-                if ring_d < 1.1 + aa {
-                    let r_cov = 1.0 - smoothstep(0.75 - aa, 0.75 + aa, ring_d);
-                    blend_over(dst, 100.0, 148.0, 178.0, 0.75 * r_cov);
-                }
-                if pivot_d < 2.2 + aa {
-                    let c_cov = 1.0 - smoothstep(1.8 - aa, 1.8 + aa, pivot_d);
-                    blend_over(dst, 56.0, 214.0, 255.0, 0.55 * c_cov);
-                }
-            }
-
-            // 2. Rounded gunmetal housing SDF + recessed tech rib + status LED.
-            let qx = (px_l - pcx).abs() - (phx - pr);
-            let qy = (py - pcy).abs() - (phy - pr);
-            let sdf = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - pr;
-            if sdf < aa + 1.2 {
-                let fill_cov = 1.0 - smoothstep(-aa, aa, sdf);
-                if fill_cov > 0.001 {
-                    let grad = ((py - (pcy - phy)) / (2.0 * phy)).clamp(0.0, 1.0);
-                    let r = 38.0 - 13.0 * grad;
-                    let g = 52.0 - 15.0 * grad;
-                    let b = 72.0 - 18.0 * grad;
-                    blend_over(dst, r, g, b, fill_cov);
-                    // Subtle inner machined recess line.
-                    if (py - 33.0).abs() < 1.1 && px_l > 27.0 && px_l < 55.0 {
-                        blend_over(dst, 90.0, 130.0, 158.0, 0.25 * fill_cov);
-                    }
-                    // Tiny cyan power-status LED on upper-right of pod.
-                    let led_d = (px_l - 53.0).hypot(py - 33.0);
-                    if led_d < 2.6 + aa {
-                        let l_cov = 1.0 - smoothstep(1.4, 2.6 + aa, led_d);
-                        blend_over(dst, 56.0, 214.0, 255.0, 0.92 * l_cov);
-                    }
-                }
-                // Crisp cyan tech rim border.
-                let rim_d = (sdf + 0.7).abs();
-                if rim_d < 1.35 + aa {
-                    let rim_cov = 1.0 - smoothstep(1.05 - aa, 1.05 + aa, rim_d);
-                    blend_over(dst, 56.0, 214.0, 255.0, 0.72 * rim_cov);
-                }
-            }
-
-            // 3. Optical lens housing ring at bottom-left nose.
-            let lens_d = (px_l - lx).hypot(py - ly);
-            if lens_d < 7.2 + aa {
-                let cov = 1.0 - smoothstep(6.6 - aa, 6.6 + aa, lens_d);
-                blend_over(dst, 14.0, 24.0, 36.0, cov);
-                let ring_d = (lens_d - 5.5).abs();
-                if ring_d < 1.2 + aa {
-                    let r_cov = 1.0 - smoothstep(0.85 - aa, 0.85 + aa, ring_d);
-                    blend_over(dst, 56.0, 214.0, 255.0, 0.85 * r_cov);
-                }
-            }
-        }
-    }
-
-    CartFace {
-        rgba,
-        w: EMITTER_W,
-        h: EMITTER_H,
     }
 }
 
@@ -1976,22 +1633,6 @@ pub const TRAY_LENS_Y: f32 = 482.0;
 /// top-down CD bay, kept locked to the centered slot band on any canvas width.
 pub fn tray_laser_origin(canvas_w: f32) -> [f32; 2] {
     [canvas_w * 0.5 + TRAY_LENS_OFFSET_X, TRAY_LENS_Y]
-}
-
-/// Screen placement of the top-right Option 1 gunmetal optical emitter pod.
-/// Returns `(pod_rect, lens_screen_xy)` when `presence > 0`.
-pub fn emitter_placement(stage: Placed, presence: f32) -> (Placed, [f32; 2]) {
-    let slide = (1.0 - presence.clamp(0.0, 1.0)) * 34.0;
-    let scale = (stage.w / STAGE_DIAMETER).clamp(0.75, 1.25);
-    let w = EMITTER_W as f32 * scale;
-    let h = EMITTER_H as f32 * scale;
-    let x = stage.x + stage.w - w * 0.48 + slide;
-    let y = stage.y - h * 0.14 - slide * 0.65;
-    let lens = [
-        x + EMITTER_LENS_LOCAL[0] * scale,
-        y + EMITTER_LENS_LOCAL[1] * scale,
-    ];
-    (Placed { x, y, w, h }, lens)
 }
 
 /// Convert a logical 312x312 disc-underside coordinate into screen canvas coordinates.
@@ -2517,7 +2158,6 @@ mod tests {
         let steps = 12usize;
         let reveal = BurnReveal::build(1, size, steps);
         assert_eq!(reveal.patches.len(), steps);
-        assert_eq!(reveal.tips.len(), steps);
 
         let mut acc = vec![0u8; (size * size * 4) as usize];
         let mut non_empty = 0usize;
@@ -2687,301 +2327,6 @@ mod tests {
                 > 150
         );
         assert_eq!(base.rgba.len(), 312 * 312 * 4);
-    }
-
-    fn blit_scaled(
-        dst: &mut [u8],
-        dw: u32,
-        dh: u32,
-        src: &[u8],
-        sw: u32,
-        sh: u32,
-        rect: Placed,
-        alpha: f32,
-    ) {
-        let x0 = rect.x.floor().max(0.0) as u32;
-        let y0 = rect.y.floor().max(0.0) as u32;
-        let x1 = (rect.x + rect.w).ceil().min(dw as f32) as u32;
-        let y1 = (rect.y + rect.h).ceil().min(dh as f32) as u32;
-        for y in y0..y1 {
-            let v = ((y as f32 + 0.5 - rect.y) / rect.h).clamp(0.0, 0.9999);
-            let sy = (v * sh as f32) as u32;
-            for x in x0..x1 {
-                let u = ((x as f32 + 0.5 - rect.x) / rect.w).clamp(0.0, 0.9999);
-                let sx = (u * sw as f32) as u32;
-                let si = ((sy * sw + sx) * 4) as usize;
-                let sa = (src[si + 3] as f32 / 255.0) * alpha;
-                if sa > 0.001 {
-                    let di = ((y * dw + x) * 4) as usize;
-                    blend_over(
-                        &mut dst[di..di + 4],
-                        src[si] as f32,
-                        src[si + 1] as f32,
-                        src[si + 2] as f32,
-                        sa,
-                    );
-                }
-            }
-        }
-    }
-
-    fn blit_beam(
-        dst: &mut [u8],
-        dw: u32,
-        dh: u32,
-        src: &[u8],
-        sw: u32,
-        sh: u32,
-        from: [f32; 2],
-        to: [f32; 2],
-        half_w: f32,
-        alpha: f32,
-    ) {
-        let dx = to[0] - from[0];
-        let dy = to[1] - from[1];
-        let len = dx.hypot(dy).max(1e-4);
-        let ux = dx / len;
-        let uy = dy / len;
-        let nx = -uy;
-        let ny = ux;
-        let min_x = (from[0].min(to[0]) - half_w - 2.0).floor().max(0.0) as u32;
-        let max_x = (from[0].max(to[0]) + half_w + 2.0).ceil().min(dw as f32) as u32;
-        let min_y = (from[1].min(to[1]) - half_w - 2.0).floor().max(0.0) as u32;
-        let max_y = (from[1].max(to[1]) + half_w + 2.0).ceil().min(dh as f32) as u32;
-        for y in min_y..max_y {
-            for x in min_x..max_x {
-                let px_x = x as f32 + 0.5 - from[0];
-                let px_y = y as f32 + 0.5 - from[1];
-                let along = px_x * ux + px_y * uy;
-                let perp = px_x * nx + px_y * ny;
-                if along < 0.0 || along > len || perp.abs() > half_w {
-                    continue;
-                }
-                let u = (along / len).clamp(0.0, 0.9999);
-                let v = ((perp / half_w) * 0.5 + 0.5).clamp(0.0, 0.9999);
-                let sx = (u * sw as f32) as u32;
-                let sy = (v * sh as f32) as u32;
-                let si = ((sy * sw + sx) * 4) as usize;
-                let sa = (src[si + 3] as f32 / 255.0) * alpha;
-                if sa > 0.001 {
-                    let di = ((y * dw + x) * 4) as usize;
-                    blend_over(
-                        &mut dst[di..di + 4],
-                        src[si] as f32,
-                        src[si + 1] as f32,
-                        src[si + 2] as f32,
-                        sa,
-                    );
-                }
-            }
-        }
-    }
-
-    fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) {
-        let file = std::fs::File::create(path).expect("create preview png");
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut writer = enc.write_header().expect("png header");
-        writer.write_image_data(rgba).expect("png data");
-    }
-
-    fn dark_stage(w: u32, h: u32) -> Vec<u8> {
-        let mut out = vec![0u8; (w * h * 4) as usize];
-        let cx = w as f32 * 0.5;
-        let cy = h as f32 * 0.48;
-        let max_r = (w as f32 * 0.65).max(1.0);
-        for y in 0..h {
-            for x in 0..w {
-                let t = ((x as f32 - cx).hypot(y as f32 - cy) / max_r).clamp(0.0, 1.0);
-                let r = (24.0 - 15.0 * t).round() as u8;
-                let g = (31.0 - 19.0 * t).round() as u8;
-                let b = (43.0 - 25.0 * t).round() as u8;
-                let i = ((y * w + x) * 4) as usize;
-                out[i] = r;
-                out[i + 1] = g;
-                out[i + 2] = b;
-                out[i + 3] = 255;
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn renders_visual_verification_frames_when_requested() {
-        let Ok(dir) = std::env::var("SLOT_DISC_BURN_PREVIEW_DIR") else {
-            return;
-        };
-        let dir = std::path::PathBuf::from(dir);
-        let tex_size = 416u32; // Exact KONKR 4/3x texel size.
-        let (sw, sh) = (480u32, 480u32);
-        let stage = Placed {
-            x: 60.0,
-            y: 60.0,
-            w: 360.0,
-            h: 360.0,
-        };
-
-        let base = render_underside_base("FINAL FANTASY VII", tex_size);
-        let glow0 = render_core_track_glowing(0, tex_size);
-        let glow1 = render_core_track_glowing(1, tex_size);
-        let sheen = spin_sheen_face(tex_size);
-        let pod = crate::density::with_scale(4.0 / 3.0, emitter_pod_face);
-        let (pod_tw, pod_th) = crate::density::Face::texels(&pod);
-        let radial = radial_glow_face(64);
-        let beam = beam_strip_face(64, 32);
-        let star = diffraction_star_face(64);
-
-        // 1. Idle with SwanStation active & upside-down title (laser hidden, no rails/brackets).
-        let mut s1 = dark_stage(sw, sh);
-        blit_scaled(&mut s1, sw, sh, &base.rgba, tex_size, tex_size, stage, 1.0);
-        blit_scaled(
-            &mut s1,
-            sw,
-            sh,
-            &sheen.rgba,
-            tex_size,
-            tex_size,
-            stage,
-            0.25,
-        );
-        blit_scaled(&mut s1, sw, sh, &glow0.rgba, tex_size, tex_size, stage, 1.0);
-        write_png(&dir.join("psx_disc_idle_swanstation.png"), sw, sh, &s1);
-
-        // 2. Preview on PCSX ReARMed: glowing/matte cleanly inverted, laser hidden, no rails/brackets.
-        let mut s2 = dark_stage(sw, sh);
-        blit_scaled(&mut s2, sw, sh, &base.rgba, tex_size, tex_size, stage, 1.0);
-        blit_scaled(
-            &mut s2,
-            sw,
-            sh,
-            &sheen.rgba,
-            tex_size,
-            tex_size,
-            stage,
-            0.25,
-        );
-        blit_scaled(&mut s2, sw, sh, &glow1.rgba, tex_size, tex_size, stage, 1.0);
-        write_png(&dir.join("psx_disc_preview_pcsx.png"), sw, sh, &s2);
-
-        // 3. Mid-burn of PCSX ReARMed via incremental BurnReveal patches + cyan laser + sparks.
-        let reveal = BurnReveal::build(1, tex_size, BURN_STEPS);
-        let target_step = reveal.step_for(0.58);
-        let mut burn_buf = vec![0u8; (tex_size * tex_size * 4) as usize];
-        for patch in &reveal.patches[..=target_step] {
-            BurnReveal::apply_patch(&mut burn_buf, tex_size, patch);
-        }
-        let tip_logical = reveal.tips[target_step];
-        let tip_xy = disc_point_to_screen(stage, tip_logical);
-        let (pod_rect, lens_xy) = emitter_placement(stage, 1.0);
-
-        let mut sparks = SparkPool::default();
-        for _ in 0..14 {
-            sparks.tick(0.016, Some(tip_xy));
-        }
-
-        let mut s3 = dark_stage(sw, sh);
-        blit_scaled(&mut s3, sw, sh, &base.rgba, tex_size, tex_size, stage, 1.0);
-        blit_scaled(
-            &mut s3,
-            sw,
-            sh,
-            &sheen.rgba,
-            tex_size,
-            tex_size,
-            stage,
-            0.65,
-        );
-        blit_scaled(&mut s3, sw, sh, &burn_buf, tex_size, tex_size, stage, 1.0);
-        // Cyan surface bounce light.
-        blit_scaled(
-            &mut s3,
-            sw,
-            sh,
-            &radial.rgba,
-            64,
-            64,
-            Placed {
-                x: tip_xy[0] - 36.0,
-                y: tip_xy[1] - 36.0,
-                w: 72.0,
-                h: 72.0,
-            },
-            0.46,
-        );
-        // 3-layer cyan laser beam.
-        blit_beam(
-            &mut s3, sw, sh, &beam.rgba, 64, 32, lens_xy, tip_xy, 8.5, 0.96,
-        );
-        // Plasma spark flare + 4-point diffraction star.
-        blit_scaled(
-            &mut s3,
-            sw,
-            sh,
-            &radial.rgba,
-            64,
-            64,
-            Placed {
-                x: tip_xy[0] - 22.0,
-                y: tip_xy[1] - 22.0,
-                w: 44.0,
-                h: 44.0,
-            },
-            0.96,
-        );
-        blit_scaled(
-            &mut s3,
-            sw,
-            sh,
-            &star.rgba,
-            64,
-            64,
-            Placed {
-                x: tip_xy[0] - 26.0,
-                y: tip_xy[1] - 26.0,
-                w: 52.0,
-                h: 52.0,
-            },
-            0.96,
-        );
-        // Gunmetal emitter pod + glowing lens.
-        blit_scaled(&mut s3, sw, sh, &pod.rgba, pod_tw, pod_th, pod_rect, 1.0);
-        blit_scaled(
-            &mut s3,
-            sw,
-            sh,
-            &radial.rgba,
-            64,
-            64,
-            Placed {
-                x: lens_xy[0] - 10.0,
-                y: lens_xy[1] - 10.0,
-                w: 20.0,
-                h: 20.0,
-            },
-            1.0,
-        );
-        // Ballistic micro-sparks.
-        for sp in &sparks.sparks {
-            let t = (sp.life / sp.max_life).clamp(0.0, 1.0);
-            let r = sp.size * (0.4 + 0.6 * t);
-            blit_scaled(
-                &mut s3,
-                sw,
-                sh,
-                &radial.rgba,
-                64,
-                64,
-                Placed {
-                    x: sp.x - r,
-                    y: sp.y - r,
-                    w: r * 2.0,
-                    h: r * 2.0,
-                },
-                (t * 1.15).min(1.0),
-            );
-        }
-        write_png(&dir.join("psx_disc_mid_burn_pcsx.png"), sw, sh, &s3);
     }
 
     #[test]
