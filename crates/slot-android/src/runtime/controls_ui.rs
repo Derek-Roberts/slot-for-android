@@ -78,9 +78,9 @@ impl Engine {
         }
     }
 
-    fn device_fp(&self, device: i32) -> String {
-        self.pad_devices.iter().find(|d| d.id == device)
-            .map_or_else(|| BUILTIN.to_owned(), |d| d.fp.clone())
+    fn device_fp(pad_devices: &[crate::controls::Device], device: i32) -> &str {
+        pad_devices.iter().find(|d| d.id == device)
+            .map_or(BUILTIN, |d| d.fp.as_str())
     }
 
     fn connected_fps(&self) -> Vec<String> {
@@ -224,7 +224,7 @@ impl Engine {
         let button = self.controls.hotkeys.hotkey_button();
         // A Hotkey Button that is also a game button (#158): its own joypad
         // bit, 0 for L3 / R3, which no game reads.
-        let mask = controls_mask(button);
+        let mask = controls_for(self.current_cart_platform(), button);
         if !pressed {
             if let Some(action) = self.hk_releases.remove(&code) {
                 self.run_hotkey(action, false);
@@ -265,17 +265,9 @@ impl Engine {
         }
         let is_psx = self.current_cart_platform() == Platform::Psx;
         let boktai = self.game.as_ref().is_some_and(GameSession::dial);
-        // On PlayStation 1, bare L2/R2 belong to the PS1 pad; Hotkey + L2/R2
-        // drive Rewind and Fast Forward.
-        let action = if is_psx && matches!(code, 104 | 105) {
-            if self.hk_mod_down {
-                Some(if code == 104 { Action::Rewind } else { Action::FastForward })
-            } else {
-                None
-            }
-        } else {
-            self.controls.hotkeys.action_for(self.hk_mod_down, code, boktai)
-        }
+        let action = self.controls.hotkeys.action_for(self.hk_mod_down, code, boktai)
+            // Rewind is disabled on PSX cores (multi-megabyte states); never eat L2/R2 with a no-op.
+            .filter(|a| !(is_psx && *a == Action::Rewind && matches!(code, 104 | 105)))
             // A+B+START+SELECT is the Game Boy soft reset: leave it to the game.
             .filter(|a| !(*a == Action::SaveEject && self.buttons & (ButtonMask::A | ButtonMask::B) != 0));
         if let Some(action) = action {
@@ -364,8 +356,8 @@ impl Engine {
 
     /// Normalized analog thumbstick axes from an Android input device.
     pub(super) fn pad_sticks(&mut self, device: i32, lx: f32, ly: f32, rx: f32, ry: f32) {
-        let fp = self.device_fp(device);
-        let Some(port) = self.controls.port_of(&fp) else { return };
+        let fp = Self::device_fp(&self.pad_devices, device);
+        let Some(port) = self.controls.port_of(fp) else { return };
         if let Some(slot) = self.sticks.get_mut(port) {
             *slot = controls::scale_sticks(lx, ly, rx, ry);
         }
@@ -379,8 +371,8 @@ impl Engine {
         }
         if !pressed {
             if matches!(self.controls_listen, Some(Listen::Hotkey { .. })) && !stick {
-                let fp = self.device_fp(device);
-                if self.controls.slot_code(&fp, code, false) == Some(self.controls.hotkeys.hotkey_button()) {
+                let fp = Self::device_fp(&self.pad_devices, device);
+                if self.controls.slot_code(fp, code, false) == Some(self.controls.hotkeys.hotkey_button()) {
                     self.hk_listen_mod = false;
                 }
             }
@@ -396,7 +388,7 @@ impl Engine {
             return;
         }
         if self.pad_held.holds(device, held) { return; }
-        let fp = self.device_fp(device);
+        let fp = Self::device_fp(&self.pad_devices, device).to_owned();
         if fp == BUILTIN && !stick && matches!(code, 106 | 107) && !self.controls.builtin_sticks {
             self.controls.builtin_sticks = true;
             self.refresh_sticks();
@@ -1178,7 +1170,6 @@ impl Engine {
 }
 
 /// A slot. button's bit in a joypad mask (the same buttons as Port 1).
-fn controls_mask(slot: i32) -> u16 { super::controls(slot) }
 
 /// Whether the handheld has a touchscreen (Android's input devices, read
 /// at start; true until known, so the option never hides by mistake).

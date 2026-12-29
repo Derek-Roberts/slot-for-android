@@ -601,16 +601,9 @@ impl GameSession {
                 // The cart's rumble at RetroArch's level (left unset: 0, none).
                 core.set_option("pokemini_rumble_lv", "10");
             }
-            Core::SwanStation => {
-                for &(key, value) in &SWANSTATION_OPTIONS {
-                    core.set_option(key, value);
-                }
-            }
-            Core::PcsxRearmed => {
-                for &(key, value) in &PCSX_REARMED_OPTIONS {
-                    core.set_option(key, value);
-                }
-            }
+            // SwanStation and PCSX ReARMed options are already supplied in
+            // `init_options` before `retro_init`; no need to re-insert them here.
+            Core::SwanStation | Core::PcsxRearmed => {}
         }
         // The 3.0 systems' own options from Settings > Systems (sprite
         // limit, language, palettes, the Pokemon mini's LCD).

@@ -378,23 +378,7 @@ impl Engine {
                             self.open_polaroids();
                         }
                         Some(PauseRow::DiscSwap) if !linked && !relaunch => {
-                            if let Some(game) = self.game.as_mut() {
-                                let count = game.disc_count();
-                                if let Some(next) = crate::disc_swap::next_disc_index(game.disc_index(), count, true) {
-                                    match game.swap_disc(next) {
-                                        Ok(()) => {
-                                            let msg = match game.disc_label(next) {
-                                                Some(label) if !label.trim().is_empty() =>
-                                                    format!("Disc {} of {} inserted ({})", next + 1, count, label.trim()),
-                                                _ => format!("Disc {} inserted", next + 1),
-                                            };
-                                            set_message(msg);
-                                            self.overlay = ShelfOverlay::None;
-                                        }
-                                        Err(err) => set_error_message("Couldn't swap disc.", &err),
-                                    }
-                                }
-                            }
+                            self.step_disc_swap(true, true);
                         }
                         Some(PauseRow::Multiplayer) => {
                             self.link_entry = LinkEntry::GameMenu;
@@ -417,22 +401,7 @@ impl Engine {
                     21 | 22 if !linked && !relaunch
                         && self.game_menu_rows().get(row).copied() == Some(PauseRow::DiscSwap) =>
                     {
-                        if let Some(game) = self.game.as_mut() {
-                            let count = game.disc_count();
-                            if let Some(next) = crate::disc_swap::next_disc_index(game.disc_index(), count, code != 21) {
-                                match game.swap_disc(next) {
-                                    Ok(()) => {
-                                        let msg = match game.disc_label(next) {
-                                            Some(label) if !label.trim().is_empty() =>
-                                                format!("Disc {} of {} inserted ({})", next + 1, count, label.trim()),
-                                            _ => format!("Disc {} inserted", next + 1),
-                                        };
-                                        set_message(msg);
-                                    }
-                                    Err(err) => set_error_message("Couldn't swap disc.", &err),
-                                }
-                            }
-                        }
+                        self.step_disc_swap(code != 21, false);
                     }
                     97 => if !relaunch {
                         self.overlay = ShelfOverlay::None
@@ -440,6 +409,29 @@ impl Engine {
                     _ => {}
                 }
             }
+        }
+    }
+
+    fn step_disc_swap(&mut self, forward: bool, close_menu: bool) {
+        let Some(game) = self.game.as_mut() else { return };
+        let count = game.disc_count();
+        let Some(next) = crate::disc_swap::next_disc_index(game.disc_index(), count, forward) else {
+            return;
+        };
+        match game.swap_disc(next) {
+            Ok(()) => {
+                let msg = match game.disc_label(next) {
+                    Some(label) if !label.trim().is_empty() => {
+                        format!("Disc {} of {} inserted ({})", next + 1, count, label.trim())
+                    }
+                    _ => format!("Disc {} inserted", next + 1),
+                };
+                set_message(msg);
+                if close_menu {
+                    self.overlay = ShelfOverlay::None;
+                }
+            }
+            Err(err) => set_error_message("Couldn't swap disc.", &err),
         }
     }
 
