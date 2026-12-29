@@ -288,7 +288,7 @@ internal object Systems {
         SNES -> 0x10200
         MD -> 0x200
         // Optical discs and playlists: no cartridge header needed during scan.
-        PSX -> 0
+        PSX -> 16
         else -> RomSource.MIN_ROM_BYTES
     }
 

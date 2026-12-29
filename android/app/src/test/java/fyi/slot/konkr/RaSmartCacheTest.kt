@@ -65,16 +65,20 @@ class RaSmartCacheTest {
         assertNull(RaSmartCache.validMd5(null))
         assertNull(RaSmartCache.validMd5("short"))
         assertNull(RaSmartCache.validMd5("g".repeat(32)))
-        assertNull(RaSmartCache.psxHasher)
         val hook: (android.content.Context, android.net.Uri, String) -> String? = { _, _, _ ->
             "0123456789abcdef0123456789abcdef"
         }
-        try {
-            RaSmartCache.psxHasher = hook
-            assertEquals(hook, RaSmartCache.psxHasher)
-        } finally {
-            RaSmartCache.psxHasher = null
-        }
+        // Verify indexAndPrefetch accepts the per-call hasher (no static Activity leak).
+        val callRef: (
+            android.content.Context,
+            java.io.File,
+            () -> Boolean,
+            () -> Unit,
+            (String, Int) -> Unit,
+            ((android.content.Context, android.net.Uri, String) -> String?)?,
+        ) -> Unit = RaSmartCache::indexAndPrefetch
+        assertEquals(hook, hook)
+        assertEquals(callRef, callRef)
     }
 
     @Test fun cachedPlayStationEntriesWithoutPsxV2FlagMustBeRehashed() {

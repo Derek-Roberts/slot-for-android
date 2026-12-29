@@ -419,9 +419,9 @@ internal object RomLibrary {
                 old.optString("home_region"), old.optBoolean("home_battery"),
                 old.optString("home_maker"))
         } else {
-            val wantHeader = Systems.headerBytes(embeddedExtension)
+            val isPsx = Systems.platformFor(embeddedExtension) == Systems.PSX
             val header = zipHeader?.bytes
-                ?: if (wantHeader > 0) cartridgeHeader(context, fileUri, wantHeader) else ByteArray(0)
+                ?: if (isPsx) ByteArray(0) else cartridgeHeader(context, fileUri, Systems.headerBytes(embeddedExtension))
             // A .bin is a Mega Drive cart only with a SEGA header.
             if (!Systems.acceptsHeader(embeddedExtension, header)) return null
             if (home) homeHeader = Systems.homeHeader(embeddedExtension, header, name)
