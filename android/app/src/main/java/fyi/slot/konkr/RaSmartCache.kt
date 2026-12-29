@@ -28,10 +28,6 @@ internal object RaSmartCache {
     /** RetroAchievements' PlayStation 1 id. */
     internal const val PSX_CONSOLE = 12
 
-    /** Pluggable PSX disc hasher (rc_hash_psx), wired to native Rust by the
-     *  activity once the JNI bridge is available. */
-    @Volatile var psxHasher: ((Context, Uri, String) -> String?)? = null
-
     internal fun validMd5(md5: String?): String? =
         md5?.lowercase(java.util.Locale.ROOT)?.takeIf {
             it.length == 32 && it.all { c -> c in '0'..'9' || c in 'a'..'f' }
@@ -105,7 +101,13 @@ internal object RaSmartCache {
     private const val NEO_HEADER = 4096
     private const val NEO_HASHED_BYTES = 64L * 1024 * 1024
 
-    private fun hashRom(context: Context, uri: Uri, filename: String, console: Int): String? {
+    private fun hashRom(
+        context: Context,
+        uri: Uri,
+        filename: String,
+        console: Int,
+        psxHasher: ((Context, Uri, String) -> String?)?,
+    ): String? {
         if (console == PSX_CONSOLE) {
             // Optical discs use ISO9660/PS-X EXE hashing (rc_hash_psx), never
             // raw full-file cartridge MD5 streaming.
@@ -220,6 +222,7 @@ internal object RaSmartCache {
         isPlaying: () -> Boolean,
         awaitForeground: () -> Unit,
         submit: (String, Int) -> Unit,
+        psxHasher: ((Context, Uri, String) -> String?)? = null,
     ) {
         val shelf = File(root, "rom-library-cache-v1.json")
         if (!shelf.isFile || shelf.length() !in 1L..MAX_LIBRARY_BYTES) return
@@ -249,7 +252,7 @@ internal object RaSmartCache {
                 }?.md5 ?: hashRom(context, Uri.parse(uriText),
                     item.optString("filename").ifBlank {
                         Uri.parse(uriText).lastPathSegment.orEmpty()
-                    }, console)?.also {
+                    }, console, psxHasher)?.also {
                     updated[uriText] = Fingerprint(size, modified, it)
                     fresh++
                 } ?: continue

@@ -225,7 +225,7 @@ pub(crate) fn dense_mask(m: HomeMould) -> Arc<Vec<u8>> {
 /// The board at panel density, with its battery or only the bare pads.
 pub(crate) fn board_rgba(m: HomeMould, battery: bool) -> Vec<u8> {
     let art = m.art();
-    let bytes = if battery { art.board_battery } else { art.board };
+    let bytes = if battery { art.board_battery.unwrap_or(art.board) } else { art.board };
     let (w, h) = m.size();
     let (rgba, sw, sh) = decode_png_bytes(bytes).expect("a home board png decodes");
     debug_assert_eq!((sw, sh), (w * BOARD_K, h * BOARD_K));

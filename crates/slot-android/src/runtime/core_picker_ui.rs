@@ -119,6 +119,36 @@ impl Engine {
         self.overlay = ShelfOverlay::Core;
     }
 
+    /// Validate that `core` is installed, persist it for `uri`, and refresh the
+    /// cached emulation profile. Returns true when saved (or no storage root).
+    pub(super) fn save_picked_core(&mut self, core: Core, uri: &str, platform: Platform) -> bool {
+        let paths = PATHS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some((storage, library)) = paths else {
+            return true;
+        };
+        let core_file = library.join(format!("lib{}_libretro.so", core.as_str()));
+        if !core_file.is_file() {
+            set_message(format!("{} isn't installed.", core.text()));
+            return false;
+        }
+        if core == Core::Pico8 && !crate::pico8::installed(&storage) {
+            set_message(crate::pico8::MISSING.to_string());
+            return false;
+        }
+        match core_selection::choose(&storage, uri, platform, core) {
+            Ok(()) => {
+                // A core swap must invalidate the previous core's cached
+                // profile immediately, even when Y was opened before choosing.
+                self.game_emulation = EmulationProfile::load(&storage, uri, core);
+                true
+            }
+            Err(err) => {
+                set_error_message("Couldn't save the selected core.", &err);
+                false
+            }
+        }
+    }
+
     /// A on the core picker: the chip's core becomes the cart's.
     pub(super) fn seat_core_picker(&mut self) {
         let now = self.born.elapsed().as_millis() as u64;
@@ -130,25 +160,8 @@ impl Engine {
         }
         let uri = cart.rom.to_string_lossy().into_owned();
         let platform = cart.platform;
-        let paths = PATHS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some((storage, library)) = paths {
-            let core_file = library.join(format!("lib{}_libretro.so", core.as_str()));
-            if !core_file.is_file() {
-                set_message(format!("{} isn't installed.", core.text()));
-            } else if core == Core::Pico8 && !crate::pico8::installed(&storage) {
-                set_message(crate::pico8::MISSING.to_string());
-            } else {
-                match core_selection::choose(&storage, &uri, platform, core) {
-                    Ok(()) => {
-                        // A core swap must invalidate the previous core's
-                        // cached profile immediately, even when Y was opened
-                        // before selecting this chip.
-                        self.game_emulation = EmulationProfile::load(&storage, &uri, core);
-                        if let Some(picker) = self.picker.as_mut() { picker.press(Press::Keep, now); }
-                    }
-                    Err(err) => set_error_message("Couldn't save the selected core.", &err),
-                }
-            }
+        if self.save_picked_core(core, &uri, platform) {
+            if let Some(picker) = self.picker.as_mut() { picker.press(Press::Keep, now); }
         }
     }
 

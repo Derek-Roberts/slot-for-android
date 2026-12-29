@@ -8,6 +8,7 @@ rust-version = "1.96"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
+flate2 = "1"
 lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
 png = "0.17"
 fontdue = "0.9"

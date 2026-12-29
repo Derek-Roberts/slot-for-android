@@ -533,8 +533,6 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
     }
 }
 
-// gpSP 5819380c deliberately sets poll=NULL. In libretro's ABI it is an
-// OPTIONAL host poll callback; start/receive/stop are what actual games need.
 unsafe fn parse_option_values(values: &[CoreOptionValue; NUM_CORE_OPTION_VALUES_MAX]) -> Vec<String> {
     let mut out = Vec::new();
     for entry in values {
@@ -548,7 +546,10 @@ unsafe fn parse_option_values(values: &[CoreOptionValue; NUM_CORE_OPTION_VALUES_
     out
 }
 
-unsafe fn store_core_options_v1(defs: *const CoreOptionDefinition) -> bool {
+unsafe fn store_core_options_from<T>(
+    defs: *const T,
+    mut extract: impl FnMut(&T) -> Option<(&str, Option<&str>, &[CoreOptionValue; NUM_CORE_OPTION_VALUES_MAX])>,
+) -> bool {
     if defs.is_null() {
         return with_host(|h| {
             h.declared.clear();
@@ -560,19 +561,13 @@ unsafe fn store_core_options_v1(defs: *const CoreOptionDefinition) -> bool {
     let mut descs = std::collections::HashMap::new();
     let mut p = defs;
     for _ in 0..4096 {
-        let def = &*p;
-        if def.key.is_null() {
-            break;
-        }
-        let Ok(key) = std::ffi::CStr::from_ptr(def.key).to_str() else {
+        let Some((key, desc, values)) = extract(&*p) else {
             break;
         };
-        if !def.desc.is_null() {
-            if let Ok(desc) = std::ffi::CStr::from_ptr(def.desc).to_str() {
-                descs.insert(key.to_string(), desc.trim().to_string());
-            }
+        if let Some(d) = desc {
+            descs.insert(key.to_string(), d.trim().to_string());
         }
-        list.insert(key.to_string(), parse_option_values(&def.values));
+        list.insert(key.to_string(), parse_option_values(values));
         p = p.add(1);
     }
     with_host(|h| {
@@ -582,43 +577,35 @@ unsafe fn store_core_options_v1(defs: *const CoreOptionDefinition) -> bool {
     .is_some()
 }
 
-unsafe fn store_core_options_v2(defs: *const CoreOptionV2Definition) -> bool {
-    if defs.is_null() {
-        return with_host(|h| {
-            h.declared.clear();
-            h.declared_desc.clear();
-        })
-        .is_some();
-    }
-    let mut list = std::collections::HashMap::new();
-    let mut descs = std::collections::HashMap::new();
-    let mut p = defs;
-    for _ in 0..4096 {
-        let def = &*p;
+unsafe fn store_core_options_v1(defs: *const CoreOptionDefinition) -> bool {
+    store_core_options_from(defs, |def| {
         if def.key.is_null() {
-            break;
+            return None;
         }
-        let Ok(key) = std::ffi::CStr::from_ptr(def.key).to_str() else {
-            break;
-        };
+        let key = std::ffi::CStr::from_ptr(def.key).to_str().ok()?;
+        let desc = (!def.desc.is_null())
+            .then(|| std::ffi::CStr::from_ptr(def.desc).to_str().ok())
+            .flatten();
+        Some((key, desc, &def.values))
+    })
+}
+
+unsafe fn store_core_options_v2(defs: *const CoreOptionV2Definition) -> bool {
+    store_core_options_from(defs, |def| {
+        if def.key.is_null() {
+            return None;
+        }
+        let key = std::ffi::CStr::from_ptr(def.key).to_str().ok()?;
         let desc_ptr = if !def.desc.is_null() {
             def.desc
         } else {
             def.desc_categorized
         };
-        if !desc_ptr.is_null() {
-            if let Ok(desc) = std::ffi::CStr::from_ptr(desc_ptr).to_str() {
-                descs.insert(key.to_string(), desc.trim().to_string());
-            }
-        }
-        list.insert(key.to_string(), parse_option_values(&def.values));
-        p = p.add(1);
-    }
-    with_host(|h| {
-        h.declared = list;
-        h.declared_desc = descs;
+        let desc = (!desc_ptr.is_null())
+            .then(|| std::ffi::CStr::from_ptr(desc_ptr).to_str().ok())
+            .flatten();
+        Some((key, desc, &def.values))
     })
-    .is_some()
 }
 
 fn host_disc_count(host: &Host) -> usize {
@@ -689,6 +676,8 @@ fn host_swap_disc(host: &mut Host, index: usize) -> Result<(), CoreError> {
     Ok(())
 }
 
+// gpSP 5819380c deliberately sets poll=NULL. In libretro's ABI it is an
+// OPTIONAL host poll callback; start/receive/stop are what actual games need.
 fn netpacket_ready(cb: &NetpacketCallback) -> bool {
     cb.start.is_some() && cb.receive.is_some() && cb.stop.is_some()
 }
@@ -882,7 +871,13 @@ unsafe fn copy_native_frame(h: &mut Host, data: *const c_void, width: c_uint, he
         return;
     }
     h.frame = (cols as u32, rows as u32);
-    h.video.resize(cols * rows * 4, 0);
+    let need = cols * rows * 4;
+    if h.video.len() != need {
+        h.video.clear();
+        h.video.reserve(need);
+        // SAFETY: Every match arm below overwrites all cols*rows*4 bytes.
+        h.video.set_len(need);
+    }
     for y in 0..rows {
         let src = (data as *const u8).add(y * pitch);
         let row = y * cols * 4;
@@ -1527,7 +1522,8 @@ fn copy_home_map(
     coverage: &mut [u8],
 ) -> usize {
     let limit = map.save_at + map.save_max;
-    if ram.len() < limit || coverage.len() < limit {
+    let flat_ram_only = map.save_max == 0 && map.mirror_to == map.ram && map.save_at == map.ram;
+    if ram.len() < limit || (!flat_ram_only && coverage.len() < limit) {
         return 0;
     }
     if source.is_null() || size == 0 {
@@ -1541,14 +1537,16 @@ fn copy_home_map(
         }
     }
     if source.is_null() || size == 0 {
-        coverage[..limit].fill(0);
+        if coverage.len() >= limit {
+            coverage[..limit].fill(0);
+        }
         return 0;
     }
     let size = size.min(map.ram);
     // Fast path for unmirrored RAM-only maps (e.g. PS1's 2 MiB main RAM):
-    // single memcpy, optional word-swap, and skip rewriting 2 MiB of all-1
-    // coverage on recycled frame buffers.
-    if map.save_max == 0 && map.mirror_to == map.ram && map.save_at == map.ram {
+    // single memcpy, optional word-swap, and skip coverage when empty (PS1
+    // flat-RAM shortcut in slot-achievements/src/runtime.c) or already set.
+    if flat_ram_only {
         unsafe { std::ptr::copy_nonoverlapping(source, ram.as_mut_ptr(), size); }
         if map.host_words {
             let big = descriptors.iter().any(|d| {
@@ -1559,6 +1557,12 @@ fn copy_home_map(
             if big {
                 swap_words(&mut ram[..size]);
             }
+        }
+        if coverage.is_empty() {
+            return size;
+        }
+        if coverage.len() < limit {
+            return 0;
         }
         if size == limit && limit > 0 && coverage[0] == 1 && coverage[limit - 1] == 1 {
             return size;

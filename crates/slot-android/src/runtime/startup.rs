@@ -95,14 +95,22 @@ impl Engine {
         let mut deferred_bar_jobs = Vec::new();
         let home_slot_themes = [0usize, 1, 2].map(|theme| {
             std::array::from_fn(|family| {
+                let (back_png, front_png) = slot_ui::bitmaps::home_slot_png(family, theme);
+                let shared = std::ptr::eq(back_png, front_png);
                 if theme == bar_theme {
-                    (upload_start_picture(&mut gpu, next()), upload_start_picture(&mut gpu, next()))
+                    let back_tex = upload_start_picture(&mut gpu, next());
+                    let front_tex = if shared { back_tex } else { upload_start_picture(&mut gpu, next()) };
+                    (back_tex, front_tex)
                 } else {
                     let back_tex = gpu.create_texture(1, 1, &[0; 4]);
-                    let front_tex = gpu.create_texture(1, 1, &[0; 4]);
-                    let (back_png, front_png) = slot_ui::bitmaps::home_slot_png(family, theme);
                     deferred_bar_jobs.push((back_tex, StartJob::ConsoleBand(back_png, family, false)));
-                    deferred_bar_jobs.push((front_tex, StartJob::ConsoleBand(front_png, family, true)));
+                    let front_tex = if shared {
+                        back_tex
+                    } else {
+                        let tex = gpu.create_texture(1, 1, &[0; 4]);
+                        deferred_bar_jobs.push((tex, StartJob::ConsoleBand(front_png, family, true)));
+                        tex
+                    };
                     (back_tex, front_tex)
                 }
             })
@@ -476,7 +484,9 @@ impl Engine {
             .chain(std::iter::once(slot_light_faces))
             .chain(home_slot_themes.iter().flatten().copied()) {
             gpu.pack_static_recovery(back);
-            gpu.pack_static_recovery(front);
+            if front != back {
+                gpu.pack_static_recovery(front);
+            }
         }
         Ok(Self {
             gpu,
@@ -896,6 +906,7 @@ impl Engine {
 /// thread (beta41): the slot bars in both themes, every console's bars in
 /// the three bar themes, the GB and GBC bezels, the carts' shadows. In
 /// upload order.
+#[derive(Clone)]
 pub(super) enum StartJob { Band(&'static [u8]), ConsoleBand(&'static [u8],usize,bool), Bezel(bool), Shadow(Option<GbShell>), HomeShadow(slot_ui::HomeMould) }
 
 /// A StartJob's result, ready for the GPU.
@@ -907,10 +918,10 @@ impl StartJob {
         let mut jobs = Vec::with_capacity(slot_ui::bitmaps::CONSOLE_SLOTS * 2);
         for family in 0..slot_ui::bitmaps::CONSOLE_SLOTS {
             let (back, front) = home_slot_png(family, theme);
-            jobs.extend([
-                StartJob::ConsoleBand(back, family, false),
-                StartJob::ConsoleBand(front, family, true),
-            ]);
+            jobs.push(StartJob::ConsoleBand(back, family, false));
+            if !std::ptr::eq(back, front) {
+                jobs.push(StartJob::ConsoleBand(front, family, true));
+            }
         }
         jobs
     }
@@ -934,19 +945,10 @@ impl StartJob {
 
     #[cfg(test)]
     fn all() -> Vec<StartJob> {
-        use slot_ui::bitmaps::slot_bar_png;
-        let mut jobs = Vec::new();
-        for light in [false, true] {
-            let (back, front) = slot_bar_png(light);
-            jobs.extend([StartJob::Band(back), StartJob::Band(front)]);
-        }
-        for theme in 0..slot_ui::bitmaps::BAR_THEMES {
+        let mut jobs = Self::initial(0);
+        for theme in 1..slot_ui::bitmaps::BAR_THEMES {
             jobs.extend(Self::console_theme_jobs(theme));
         }
-        jobs.extend([StartJob::Bezel(false), StartJob::Bezel(true)]);
-        jobs.extend([StartJob::Shadow(None), StartJob::Shadow(Some(GbShell::Notched)),
-            StartJob::Shadow(Some(GbShell::Rounded))]);
-        jobs.extend(slot_ui::HomeMould::ALL.map(StartJob::HomeShadow));
         jobs
     }
 
@@ -1099,11 +1101,9 @@ fn deferred_bar_pixels(
     let cache_dir = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         .map(|(root, _)| root.join("Cache").join("start-pictures"));
     let (tx, rx) = std::sync::mpsc::channel();
-    let shared = std::sync::Arc::new(std::sync::Mutex::new(Some(jobs)));
-    let worker_jobs = shared.clone();
+    let fallback_jobs = jobs.clone();
     let worker_dir = cache_dir.clone();
     let worker = std::thread::Builder::new().name("slot-start-bars".into()).spawn(move || {
-        let Some(jobs) = worker_jobs.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
         let cache = worker_dir.map(crate::cart_disk_cache::DiskCache::at);
         let cache = cache.as_ref();
         let cached = std::sync::atomic::AtomicUsize::new(0);
@@ -1120,12 +1120,11 @@ fn deferred_bar_pixels(
         Ok(_) => (Vec::new(), Some(rx)),
         Err(_) => {
             // Thread spawn failed: decode synchronously so theme switches still work.
-            let jobs = shared.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
             let cache = cache_dir.map(crate::cart_disk_cache::DiskCache::at);
             let cache = cache.as_ref();
             let cached = std::sync::atomic::AtomicUsize::new(0);
             let ready = slot_ui::density::with_scale(scale, || {
-                jobs.into_iter().map(|(tex, job)| (tex, job.make_cached(cache, scale, &cached))).collect()
+                fallback_jobs.into_iter().map(|(tex, job)| (tex, job.make_cached(cache, scale, &cached))).collect()
             });
             (ready, None)
         }
@@ -1176,7 +1175,7 @@ mod start_picture_tests {
             .into_iter()
             .map(|job| job.cache_key_for(scale, Some("test")).expect("key"))
             .collect();
-        let per_theme = slot_ui::bitmaps::CONSOLE_SLOTS * 2;
+        let per_theme = StartJob::console_theme_jobs(0).len();
         for active in 0..slot_ui::bitmaps::BAR_THEMES {
             let initial = StartJob::initial(active);
             let deferred: Vec<_> = (0..slot_ui::bitmaps::BAR_THEMES)

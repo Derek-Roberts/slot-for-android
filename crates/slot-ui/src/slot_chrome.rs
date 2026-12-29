@@ -582,7 +582,9 @@ pub fn draw_empty_slot_closed(faces: Option<(TexId, TexId)>, closer: Option<Slot
     if let Some(closer) = closer {
         closer.draw(0.0, 1.0, out);
     }
-    draw_slot_front_with(faces.map(|pair| pair.1), 1.0, out);
+    if faces.is_none_or(|(back, front)| back != front) {
+        draw_slot_front_with(faces.map(|pair| pair.1), 1.0, out);
+    }
 }
 
 fn travel(seat: f32, catch: f32) -> f32 {

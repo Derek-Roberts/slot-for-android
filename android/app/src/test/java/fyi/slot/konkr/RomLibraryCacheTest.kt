@@ -136,7 +136,10 @@ class RomLibraryCacheTest {
             setOf("bonus track.iso"),
             refs.inSubdir["tracks"]
         )
-        assertEquals(refs.inDir, RomLibrary.hiddenSiblings(listOf(m3u), listOf(cue)))
+        assertEquals(
+            setOf("final fantasy vii (usa) (disc 1).chd", "castlevania (usa) (track 1).bin", "castlevania_track2.img"),
+            refs.inDir,
+        )
         // Multi-level nested relative paths preserve tail segments.
         assertEquals("a/b/c.bin", RomLibrary.normalizeHiddenRef("./a/./b\\c.bin"))
         // Mega Drive .bin files not referenced by any .cue stay visible.

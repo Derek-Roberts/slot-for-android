@@ -26,9 +26,10 @@ const RAM_SIZE: usize = 0x58000;
 // the snapshot a core actually mapped (GB/GBC 0x17000, SNES 0x40000).
 const COVERAGE_SIZE: usize = 0x40000;
 // PlayStation 1 main RAM is 2 MiB (0x000000..0x1FFFFF); bound its in-flight
-// frame pool to keep peak heap modest on handhelds.
+// frame pool to keep peak heap modest on handhelds. runtime.c treats console 12
+// as a flat contiguous RAM block, so no 2 MiB coverage mask is allocated.
 const PSX_RAM_SIZE: usize = 0x200000;
-const PSX_COVERAGE_SIZE: usize = 0x200000;
+const PSX_COVERAGE_SIZE: usize = 0;
 const PSX_FRAME_CAP: usize = 8;
 
 pub(crate) fn ram_size(console: u32) -> usize {

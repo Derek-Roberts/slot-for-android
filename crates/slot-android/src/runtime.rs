@@ -3880,30 +3880,23 @@ impl Engine {
         let tint = wallpaper.map_or(0.0, |(_, tint, _)| tint);
         slot_ui::draw_ground_tinted(wallpaper.map(|(tex, _, _)| tex), tint, &mut commands);
         if self.progress == 0.0 {
-            if let Some(picker) = self.picker {
+            let picker_view = if let Some(picker) = self.picker {
                 let openness = picker.openness(self.born.elapsed().as_millis() as u64);
+                Some((openness, picker_span(shelf, openness)))
+            } else {
+                self.disc_picker.as_ref().map(|d| {
+                    let openness = d.picker.openness();
+                    (openness, disc_picker_ui::disc_picker_span(shelf, openness))
+                })
+            };
+            if let Some((openness, span)) = picker_view {
                 let t = slot_ui::ease(openness);
                 let dim = 1.0 + (0.614 - 1.0) * t;
-                let span = Some(picker_span(shelf, openness));
                 let selected = shelf.carts.get(shelf.index).map(|c| c.stem.as_str());
                 let row_from = commands.len();
                 let grey = cart_ink;
                 if grey.is_some() { commands.push(Draw::Ink(grey)); }
-                shelf.draw_row_clear_of(selected, 0.0, 0.26 * t, dim, span, &mut commands);
-                if grey.is_some() { commands.push(Draw::Ink(None)); }
-                lid_row = row_from..commands.len();
-                slot_ui::draw_empty_slot_closed(
-                    pick_slot_faces(self.slot_faces, self.home_slot_faces, shelf.carts.get(shelf.index)),
-                    pick_closer(self.slot_faces, self.home_closers, shelf.carts.get(shelf.index)), &mut commands);
-            } else if let Some(openness) = self.disc_picker.as_ref().map(|d| d.picker.openness()) {
-                let t = slot_ui::ease(openness);
-                let dim = 1.0 + (0.614 - 1.0) * t;
-                let span = Some(disc_picker_ui::disc_picker_span(shelf, openness));
-                let selected = shelf.carts.get(shelf.index).map(|c| c.stem.as_str());
-                let row_from = commands.len();
-                let grey = cart_ink;
-                if grey.is_some() { commands.push(Draw::Ink(grey)); }
-                shelf.draw_row_clear_of(selected, 0.0, 0.26 * t, dim, span, &mut commands);
+                shelf.draw_row_clear_of(selected, 0.0, 0.26 * t, dim, Some(span), &mut commands);
                 if grey.is_some() { commands.push(Draw::Ink(None)); }
                 lid_row = row_from..commands.len();
                 slot_ui::draw_empty_slot_closed(

@@ -1,322 +1,32 @@
-//! Pure-Rust raw DEFLATE (RFC 1951) and LZMA1 decoders for PlayStation 1
-//! optical disc containers (`.pbp` and `.chd`).
+//! DEFLATE/Zlib (via workspace `flate2`) and pure-Rust LZMA1 decoders for
+//! PlayStation 1 optical disc containers (`.pbp` and `.chd`).
 
-const LEN_BASE: [u16; 29] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
-    163, 195, 227, 258,
-];
-const LEN_EXTRA: [u8; 29] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
-];
-const DIST_BASE: [u16; 30] = [
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
-    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
-];
-const DIST_EXTRA: [u8; 30] = [
-    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
-    13,
-];
-const CL_ORDER: [usize; 19] = [
-    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
-];
+use std::io::Read;
 
-struct BitReader<'a> {
-    data: &'a [u8],
-    pos: usize,
-    buf: u64,
-    bits: u32,
-}
+use flate2::read::{DeflateDecoder, ZlibDecoder};
 
-impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Self {
-            data,
-            pos: 0,
-            buf: 0,
-            bits: 0,
-        }
-    }
-
-    #[inline]
-    fn fill(&mut self) {
-        while self.bits <= 56 && self.pos < self.data.len() {
-            self.buf |= (self.data[self.pos] as u64) << self.bits;
-            self.pos += 1;
-            self.bits += 8;
-        }
-    }
-
-    #[inline]
-    fn read_bits(&mut self, n: u32) -> Result<u32, String> {
-        if n == 0 {
-            return Ok(0);
-        }
-        if self.bits < n {
-            self.fill();
-            if self.bits < n {
-                return Err("Unexpected end of deflate stream".into());
-            }
-        }
-        let val = (self.buf & ((1u64 << n) - 1)) as u32;
-        self.buf >>= n;
-        self.bits -= n;
-        Ok(val)
-    }
-
-    fn align_byte(&mut self) {
-        let discard = self.bits & 7;
-        self.buf >>= discard;
-        self.bits -= discard;
-        let rewind = (self.bits / 8) as usize;
-        self.pos -= rewind;
-        self.buf = 0;
-        self.bits = 0;
-    }
-
-    fn read_bytes(&mut self, count: usize) -> Result<&'a [u8], String> {
-        debug_assert_eq!(self.bits, 0);
-        if self.pos + count > self.data.len() {
-            return Err("Unexpected end of stored deflate block".into());
-        }
-        let slice = &self.data[self.pos..self.pos + count];
-        self.pos += count;
-        Ok(slice)
-    }
-}
-
-struct DeflateTree {
-    counts: [u16; 16],
-    symbols: Vec<u16>,
-    max_bits: usize,
-}
-
-impl DeflateTree {
-    fn from_lengths(lengths: &[u8]) -> Result<Self, String> {
-        let mut counts = [0u16; 16];
-        let mut max_bits = 0usize;
-        for &len in lengths {
-            let l = len as usize;
-            if l > 15 {
-                return Err("Invalid Huffman code length".into());
-            }
-            if l > 0 {
-                counts[l] += 1;
-                if l > max_bits {
-                    max_bits = l;
-                }
-            }
-        }
-        if max_bits == 0 {
-            return Ok(Self {
-                counts,
-                symbols: Vec::new(),
-                max_bits: 0,
-            });
-        }
-        // Validate Kraft inequality (allow a 1-symbol tree with length 1).
-        let mut left: i32 = 1;
-        for len in 1..=max_bits {
-            left = (left << 1) - counts[len] as i32;
-            if left < 0 {
-                return Err("Oversubscribed Huffman tree".into());
-            }
-        }
-        let mut offsets = [0usize; 16];
-        let mut total = 0usize;
-        for len in 1..=15 {
-            offsets[len] = total;
-            total += counts[len] as usize;
-        }
-        let mut symbols = vec![0u16; total];
-        for (sym, &len) in lengths.iter().enumerate() {
-            let l = len as usize;
-            if l > 0 {
-                symbols[offsets[l]] = sym as u16;
-                offsets[l] += 1;
-            }
-        }
-        Ok(Self {
-            counts,
-            symbols,
-            max_bits,
-        })
-    }
-
-    fn fixed_litlen() -> Self {
-        let mut lengths = [0u8; 288];
-        for l in &mut lengths[0..=143] {
-            *l = 8;
-        }
-        for l in &mut lengths[144..=255] {
-            *l = 9;
-        }
-        for l in &mut lengths[256..=279] {
-            *l = 7;
-        }
-        for l in &mut lengths[280..=287] {
-            *l = 8;
-        }
-        Self::from_lengths(&lengths).unwrap()
-    }
-
-    fn fixed_dist() -> Self {
-        Self::from_lengths(&[5u8; 32]).unwrap()
-    }
-
-    #[inline]
-    fn decode(&self, reader: &mut BitReader<'_>) -> Result<u16, String> {
-        if self.max_bits == 0 {
-            return Err("Empty Huffman tree".into());
-        }
-        let mut code: i32 = 0;
-        let mut first: i32 = 0;
-        let mut index: usize = 0;
-        for len in 1..=self.max_bits {
-            code |= reader.read_bits(1)? as i32;
-            let count = self.counts[len] as i32;
-            if code - count < first {
-                return Ok(self.symbols[index + (code - first) as usize]);
-            }
-            index += count as usize;
-            first = (first + count) << 1;
-            code <<= 1;
-        }
-        Err("Invalid Huffman code".into())
-    }
-}
-
-/// Inflate a raw RFC 1951 DEFLATE stream (no zlib/gzip header).
-pub(crate) fn inflate_raw(src: &[u8], max_out: usize) -> Result<Vec<u8>, String> {
-    let mut reader = BitReader::new(src);
-    let mut out = Vec::with_capacity(max_out.min(64 * 1024));
-    loop {
-        let bfinal = reader.read_bits(1)?;
-        let btype = reader.read_bits(2)?;
-        match btype {
-            0 => {
-                reader.align_byte();
-                let hdr = reader.read_bytes(4)?;
-                let len = u16::from_le_bytes([hdr[0], hdr[1]]);
-                let nlen = u16::from_le_bytes([hdr[2], hdr[3]]);
-                if len != !nlen {
-                    return Err("Corrupt stored deflate block length".into());
-                }
-                let len = len as usize;
-                if out.len() + len > max_out {
-                    return Err("Deflate output exceeds limit".into());
-                }
-                out.extend_from_slice(reader.read_bytes(len)?);
-            }
-            1 | 2 => {
-                let (litlen, dist) = if btype == 1 {
-                    (DeflateTree::fixed_litlen(), DeflateTree::fixed_dist())
-                } else {
-                    let hlit = reader.read_bits(5)? as usize + 257;
-                    let hdist = reader.read_bits(5)? as usize + 1;
-                    let hclen = reader.read_bits(4)? as usize + 4;
-                    if hlit > 286 || hdist > 30 {
-                        return Err("Invalid dynamic deflate header".into());
-                    }
-                    let mut cl_lengths = [0u8; 19];
-                    for i in 0..hclen {
-                        cl_lengths[CL_ORDER[i]] = reader.read_bits(3)? as u8;
-                    }
-                    let cl_tree = DeflateTree::from_lengths(&cl_lengths)?;
-                    let total = hlit + hdist;
-                    let mut lengths = Vec::with_capacity(total);
-                    while lengths.len() < total {
-                        let sym = cl_tree.decode(&mut reader)?;
-                        match sym {
-                            0..=15 => lengths.push(sym as u8),
-                            16 => {
-                                let &prev =
-                                    lengths.last().ok_or("Repeat length with no prior code")?;
-                                let rep = reader.read_bits(2)? as usize + 3;
-                                if lengths.len() + rep > total {
-                                    return Err("Code length repeat overflow".into());
-                                }
-                                lengths.resize(lengths.len() + rep, prev);
-                            }
-                            17 => {
-                                let rep = reader.read_bits(3)? as usize + 3;
-                                if lengths.len() + rep > total {
-                                    return Err("Zero length repeat overflow".into());
-                                }
-                                lengths.resize(lengths.len() + rep, 0);
-                            }
-                            18 => {
-                                let rep = reader.read_bits(7)? as usize + 11;
-                                if lengths.len() + rep > total {
-                                    return Err("Zero length repeat overflow".into());
-                                }
-                                lengths.resize(lengths.len() + rep, 0);
-                            }
-                            _ => return Err("Invalid code length symbol".into()),
-                        }
-                    }
-                    (
-                        DeflateTree::from_lengths(&lengths[..hlit])?,
-                        DeflateTree::from_lengths(&lengths[hlit..])?,
-                    )
-                };
-                loop {
-                    let sym = litlen.decode(&mut reader)?;
-                    if sym < 256 {
-                        if out.len() >= max_out {
-                            return Err("Deflate output exceeds limit".into());
-                        }
-                        out.push(sym as u8);
-                    } else if sym == 256 {
-                        break;
-                    } else {
-                        let len_idx = (sym - 257) as usize;
-                        if len_idx >= LEN_BASE.len() {
-                            return Err("Invalid deflate length symbol".into());
-                        }
-                        let length = LEN_BASE[len_idx] as usize
-                            + reader.read_bits(LEN_EXTRA[len_idx] as u32)? as usize;
-                        let dist_sym = dist.decode(&mut reader)? as usize;
-                        if dist_sym >= DIST_BASE.len() {
-                            return Err("Invalid deflate distance symbol".into());
-                        }
-                        let distance = DIST_BASE[dist_sym] as usize
-                            + reader.read_bits(DIST_EXTRA[dist_sym] as u32)? as usize;
-                        if distance == 0 || distance > out.len() {
-                            return Err("Invalid deflate back-reference distance".into());
-                        }
-                        if out.len() + length > max_out {
-                            return Err("Deflate output exceeds limit".into());
-                        }
-                        for _ in 0..length {
-                            let b = out[out.len() - distance];
-                            out.push(b);
-                        }
-                    }
-                }
-            }
-            _ => return Err("Invalid deflate block type".into()),
-        }
-        if bfinal != 0 {
-            break;
-        }
+fn read_bounded<R: Read>(mut decoder: R, max_out: usize, label: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let limit = (max_out as u64).saturating_add(1);
+    decoder
+        .by_ref()
+        .take(limit)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("{label}: {e}"))?;
+    if out.len() > max_out {
+        return Err(format!("{label}: output exceeds {max_out} bytes"));
     }
     Ok(out)
 }
 
-/// Inflate a zlib-wrapped DEFLATE stream (RFC 1950).
+/// Inflate a raw RFC 1951 DEFLATE stream (no zlib/gzip header).
+pub(crate) fn inflate_raw(src: &[u8], max_out: usize) -> Result<Vec<u8>, String> {
+    read_bounded(DeflateDecoder::new(src), max_out, "Inflate failed")
+}
+
+/// Inflate a zlib-wrapped DEFLATE stream (RFC 1950), validating the Adler-32 trailer.
 pub(crate) fn inflate_zlib(src: &[u8], max_out: usize) -> Result<Vec<u8>, String> {
-    if src.len() < 6 {
-        return Err("Zlib stream too short".into());
-    }
-    let cmf = src[0];
-    let flg = src[1];
-    if (cmf & 0x0f) != 8 || (((cmf as u16) << 8) | flg as u16) % 31 != 0 {
-        return Err("Invalid zlib header".into());
-    }
-    if (flg & 0x20) != 0 {
-        return Err("Unsupported preset zlib dictionary".into());
-    }
-    inflate_raw(&src[2..], max_out)
+    read_bounded(ZlibDecoder::new(src), max_out, "Zlib inflate failed")
 }
 
 struct RangeDecoder<'a> {
@@ -586,9 +296,14 @@ pub(crate) fn decompress_lzma1(
             if out.len() + len > expected_len {
                 return Err("LZMA1 output exceeds expected length".into());
             }
-            for _ in 0..len {
-                let b = out[out.len() - distance];
-                out.push(b);
+            if distance >= len {
+                let start = out.len() - distance;
+                out.extend_from_within(start..start + len);
+            } else {
+                for _ in 0..len {
+                    let b = out[out.len() - distance];
+                    out.push(b);
+                }
             }
         }
     }
@@ -677,10 +392,11 @@ pub(crate) mod tests {
         );
         assert_eq!(inflate_raw(&dyn_deflate, 4096).unwrap(), expected_dyn);
 
-        // Zlib wrapper around raw deflate.
-        let mut wrapped = vec![0x78, 0x9c];
-        wrapped.extend_from_slice(&dyn_deflate);
-        wrapped.extend_from_slice(&[0, 0, 0, 0]);
+        // Zlib wrapper around raw deflate (with valid Adler-32 trailer).
+        use std::io::Write;
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(&expected_dyn).unwrap();
+        let wrapped = enc.finish().unwrap();
         assert_eq!(inflate_zlib(&wrapped, 4096).unwrap(), expected_dyn);
     }
 

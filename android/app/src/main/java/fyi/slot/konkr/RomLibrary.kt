@@ -419,8 +419,9 @@ internal object RomLibrary {
                 old.optString("home_region"), old.optBoolean("home_battery"),
                 old.optString("home_maker"))
         } else {
+            val wantHeader = Systems.headerBytes(embeddedExtension)
             val header = zipHeader?.bytes
-                ?: cartridgeHeader(context, fileUri, Systems.headerBytes(embeddedExtension))
+                ?: if (wantHeader > 0) cartridgeHeader(context, fileUri, wantHeader) else ByteArray(0)
             // A .bin is a Mega Drive cart only with a SEGA header.
             if (!Systems.acceptsHeader(embeddedExtension, header)) return null
             if (home) homeHeader = Systems.homeHeader(embeddedExtension, header, name)
@@ -724,12 +725,6 @@ internal object RomLibrary {
         }
         return HiddenRefs(inDir, inSubdir)
     }
-
-    /** Lowercased filenames in the current directory referenced by .m3u
-     *  playlists or .cue sheets, hidden from the shelf so multi-disc /
-     *  multi-track games appear as a single disc. */
-    internal fun hiddenSiblings(m3uTexts: Collection<String>, cueTexts: Collection<String>): Set<String> =
-        classifyHiddenRefs(m3uTexts, cueTexts).inDir
 
     private fun readSmallText(context: Context, fileUri: Uri, limit: Int = MAX_PLAYLIST_BYTES): String = try {
         context.contentResolver.openInputStream(fileUri)?.use { stream ->

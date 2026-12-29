@@ -28,6 +28,7 @@ pub(super) struct DiscPickerTextures {
 pub(super) struct DiscPickerState {
     pub(super) picker: DiscPicker,
     reveal: Option<BurnReveal>,
+    reveal_rx: Option<std::sync::mpsc::Receiver<BurnReveal>>,
     shown_step: Option<usize>,
     sparks: SparkPool,
     burn_strokes: [disc_burn::LabelStrokes; 2],
@@ -80,6 +81,7 @@ impl Engine {
         self.disc_picker = Some(DiscPickerState {
             picker: DiscPicker::open(current_core, imposed),
             reveal: None,
+            reveal_rx: None,
             shown_step: None,
             sparks: SparkPool::default(),
             burn_strokes: [
@@ -102,10 +104,14 @@ impl Engine {
                 Some([t0, t1]) => {
                     self.gpu.update_texture(t0, tex_size, tex_size, &glow0.rgba);
                     self.gpu.update_texture(t1, tex_size, tex_size, &glow1.rgba);
+                    self.gpu.pack_static_recovery(t0);
+                    self.gpu.pack_static_recovery(t1);
                 }
                 None => {
                     let t0 = self.gpu.create_texture(tex_size, tex_size, &glow0.rgba);
                     let t1 = self.gpu.create_texture(tex_size, tex_size, &glow1.rgba);
+                    self.gpu.pack_static_recovery(t0);
+                    self.gpu.pack_static_recovery(t1);
                     self.disc_textures.core_glow = Some([t0, t1]);
                 }
             }
@@ -113,26 +119,37 @@ impl Engine {
 
         if self.disc_textures.spin_sheen.is_none() || size_changed {
             let sheen = disc_burn::spin_sheen_face(tex_size);
-            match self.disc_textures.spin_sheen {
-                Some(t) => self.gpu.update_texture(t, tex_size, tex_size, &sheen.rgba),
-                None => {
-                    self.disc_textures.spin_sheen =
-                        Some(self.gpu.create_texture(tex_size, tex_size, &sheen.rgba))
+            let tex = match self.disc_textures.spin_sheen {
+                Some(t) => {
+                    self.gpu.update_texture(t, tex_size, tex_size, &sheen.rgba);
+                    t
                 }
-            }
+                None => {
+                    let t = self.gpu.create_texture(tex_size, tex_size, &sheen.rgba);
+                    self.disc_textures.spin_sheen = Some(t);
+                    t
+                }
+            };
+            self.gpu.pack_static_recovery(tex);
         }
 
         if self.disc_textures.radial_glow.is_none() {
             let glow = disc_burn::radial_glow_face(64);
-            self.disc_textures.radial_glow = Some(self.gpu.create_texture(64, 64, &glow.rgba));
+            let t = self.gpu.create_texture(64, 64, &glow.rgba);
+            self.gpu.pack_static_recovery(t);
+            self.disc_textures.radial_glow = Some(t);
         }
         if self.disc_textures.beam_strip.is_none() {
             let beam = disc_burn::beam_strip_face(64, 32);
-            self.disc_textures.beam_strip = Some(self.gpu.create_texture(64, 32, &beam.rgba));
+            let t = self.gpu.create_texture(64, 32, &beam.rgba);
+            self.gpu.pack_static_recovery(t);
+            self.disc_textures.beam_strip = Some(t);
         }
         if self.disc_textures.diffraction_star.is_none() {
             let star = disc_burn::diffraction_star_face(64);
-            self.disc_textures.diffraction_star = Some(self.gpu.create_texture(64, 64, &star.rgba));
+            let t = self.gpu.create_texture(64, 64, &star.rgba);
+            self.gpu.pack_static_recovery(t);
+            self.disc_textures.diffraction_star = Some(t);
         }
 
         let key = (uri.to_string(), title.to_string());
@@ -141,14 +158,27 @@ impl Engine {
             || self.disc_textures.underside_key.as_ref() != Some(&key)
         {
             let base = disc_burn::render_underside_base(title, tex_size);
-            match self.disc_textures.underside_base {
-                Some(t) => self.gpu.update_texture(t, tex_size, tex_size, &base.rgba),
-                None => {
-                    self.disc_textures.underside_base =
-                        Some(self.gpu.create_texture(tex_size, tex_size, &base.rgba))
+            let tex = match self.disc_textures.underside_base {
+                Some(t) => {
+                    self.gpu.update_texture(t, tex_size, tex_size, &base.rgba);
+                    t
                 }
-            }
+                None => {
+                    let t = self.gpu.create_texture(tex_size, tex_size, &base.rgba);
+                    self.disc_textures.underside_base = Some(t);
+                    t
+                }
+            };
+            self.gpu.pack_static_recovery(tex);
             self.disc_textures.underside_key = Some(key);
+        }
+    }
+
+    fn show_disc_picker_refusal(picker: &DiscPicker) {
+        if let Some(only) = picker.only_core {
+            set_message(crate::core_picker::refusal_message(disc_burn::core_of(
+                only,
+            )));
         }
     }
 
@@ -160,29 +190,17 @@ impl Engine {
         match code {
             21 | 22 => {
                 if !state.picker.toggle_core() {
-                    if let Some(only) = state.picker.only_core {
-                        set_message(crate::core_picker::refusal_message(disc_burn::core_of(
-                            only,
-                        )));
-                    }
+                    Self::show_disc_picker_refusal(&state.picker);
                 }
             }
             19 => {
                 if !state.picker.select_core(0) {
-                    if let Some(only) = state.picker.only_core {
-                        set_message(crate::core_picker::refusal_message(disc_burn::core_of(
-                            only,
-                        )));
-                    }
+                    Self::show_disc_picker_refusal(&state.picker);
                 }
             }
             20 => {
                 if !state.picker.select_core(1) {
-                    if let Some(only) = state.picker.only_core {
-                        set_message(crate::core_picker::refusal_message(disc_burn::core_of(
-                            only,
-                        )));
-                    }
+                    Self::show_disc_picker_refusal(&state.picker);
                 }
             }
             96 => self.confirm_disc_picker(),
@@ -212,30 +230,17 @@ impl Engine {
             return;
         };
         if slot_ui::is_test_cart(cart) {
-            set_message(format!("{} comes with slot. 3.0.", core.text()));
+            set_message("PlayStation preview discs can't switch cores.".into());
             return;
         }
         let uri = cart.rom.to_string_lossy().into_owned();
         let platform = cart.platform;
-        let paths = PATHS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some((storage, library)) = paths {
-            let core_file = library.join(format!("lib{}_libretro.so", core.as_str()));
-            if !core_file.is_file() {
-                set_message(format!("{} isn't installed.", core.text()));
-                return;
-            }
-            match core_selection::choose(&storage, &uri, platform, core) {
-                Ok(()) => {
-                    self.game_emulation = EmulationProfile::load(&storage, &uri, core);
-                }
-                Err(err) => {
-                    set_error_message("Couldn't save the selected core.", &err);
-                    return;
-                }
-            }
+        if !self.save_picked_core(core, &uri, platform) {
+            return;
         }
 
-        // Prepare incremental burn patches once and allocate/clear the burn texture.
+        // Clear the burn texture and build incremental patches off the GL thread
+        // during the 190 ms BurnSpinUp phase to avoid a frame hitch on confirm.
         let tex_size = self.disc_textures.tex_size.max(DISC_SIZE);
         let blank = vec![0u8; (tex_size * tex_size * 4) as usize];
         match self.disc_textures.burn {
@@ -244,9 +249,23 @@ impl Engine {
                 self.disc_textures.burn = Some(self.gpu.create_texture(tex_size, tex_size, &blank))
             }
         }
-        let reveal = BurnReveal::build(disc_burn::core_index(core), tex_size, BURN_STEPS);
+        let core_idx = disc_burn::core_index(core);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("slot-disc-burn".into())
+            .spawn(move || {
+                let _ = tx.send(BurnReveal::build(core_idx, tex_size, BURN_STEPS));
+            });
+        let (reveal, reveal_rx) = match spawned {
+            Ok(_) => (None, Some(rx)),
+            Err(_) => (
+                Some(BurnReveal::build(core_idx, tex_size, BURN_STEPS)),
+                None,
+            ),
+        };
         if let Some(state) = self.disc_picker.as_mut() {
-            state.reveal = Some(reveal);
+            state.reveal = reveal;
+            state.reveal_rx = reveal_rx;
             state.shown_step = None;
             state.sparks.clear();
             state.picker.begin_burn();
@@ -283,11 +302,7 @@ impl Engine {
             self.confirm_disc_picker();
         } else if let Some(state) = self.disc_picker.as_mut() {
             if !state.picker.select_core(track) {
-                if let Some(only) = state.picker.only_core {
-                    set_message(crate::core_picker::refusal_message(disc_burn::core_of(
-                        only,
-                    )));
-                }
+                Self::show_disc_picker_refusal(&state.picker);
             }
         }
     }
@@ -299,6 +314,29 @@ impl Engine {
             return;
         };
         state.picker.tick(dt_s * 1000.0);
+
+        if state.reveal.is_none() {
+            if let Some(rx) = state.reveal_rx.as_ref() {
+                match rx.try_recv() {
+                    Ok(reveal) => {
+                        state.reveal = Some(reveal);
+                        state.reveal_rx = None;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty)
+                        if state.picker.phase == Phase::Burning =>
+                    {
+                        if let Ok(reveal) = rx.recv() {
+                            state.reveal = Some(reveal);
+                        }
+                        state.reveal_rx = None;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        state.reveal_rx = None;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+            }
+        }
 
         if state.picker.phase == Phase::Burning {
             if let (Some(reveal), Some(tex)) = (state.reveal.as_ref(), self.disc_textures.burn) {
@@ -329,6 +367,12 @@ impl Engine {
             state.sparks.tick(dt_s, Some(tip_screen));
         } else if !state.sparks.sparks.is_empty() {
             state.sparks.tick(dt_s, None);
+        }
+
+        if state.picker.phase == Phase::BurnCooldown && state.reveal.is_some() {
+            // Release patch buffers once all burn steps have uploaded.
+            state.reveal = None;
+            state.reveal_rx = None;
         }
 
         if state.picker.is_done() {

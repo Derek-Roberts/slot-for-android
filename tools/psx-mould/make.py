@@ -5,15 +5,13 @@ wallpaper mask, generated deterministically with the Python standard library.
     python3 tools/psx-mould/make.py
 
 Writes:
-  - assets/home/psx_neutral.png         (936x936 RGBA, 3x of 312x312)
+  - assets/home/psx_neutral.png         (936x936 Gray+Alpha, 3x of 312x312)
   - assets/home/psx_silhouette.png      (936x936 RGBA, circular ring w/ spindle hole)
-  - assets/home/psx_opacity.png         (936x936 RGBA, red-channel clear opacity map)
+  - assets/home/psx_opacity.png         (936x936 Grayscale, clear opacity map)
   - assets/home/psx_board.png           (936x936 RGBA, black PS1 optical underside)
-  - assets/home/psx_board_battery.png   (936x936 RGBA, same optical underside)
   - assets/home/psx_shell.svg           (312x312 SVG annular back shell)
-  - assets/home/psx_chip.svg            (312x312 empty SVG, single_core in Phase 1)
-  - assets/home/slot_front_psx{,_dark,_light}.png  (2160x174 RGBA)
-  - assets/home/slot_back_psx{,_dark,_light}.png   (2160x174 RGBA)
+  - assets/home/psx_chip.svg            (312x312 empty SVG)
+  - assets/home/slot_back_psx{,_dark,_light}.png  (2160x174 RGBA)
   - assets/wallpapers/PSX.png           (2048x2048 8-bit grayscale mosaic mask)
 
 The disc geometry matches HomeMould::Psx in crates/slot-ui/src/home_art.rs
@@ -86,8 +84,8 @@ def smoothstep(edge0, edge1, x):
 
 
 def write_png(path, width, height, data, color_type):
-    """Write an 8-bit PNG (color_type=6 RGBA or color_type=0 Grayscale)."""
-    bpp = 4 if color_type == 6 else 1
+    """Write an 8-bit PNG (color_type=6 RGBA, 4 Gray+Alpha, or 0 Grayscale)."""
+    bpp = {0: 1, 4: 2, 6: 4}[color_type]
     stride = width * bpp
     assert len(data) == stride * height
 
@@ -95,17 +93,59 @@ def write_png(path, width, height, data, color_type):
         crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
         return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
 
-    # Use Sub filter (type 1) for RGBA, None (type 0) for Grayscale — fast and compact.
+    # Pick the lowest-sum filter per row across None/Sub/Up/Paeth for compact lossless PNGs.
     raw = bytearray((stride + 1) * height)
     mv = memoryview(data)
+    prev = bytes(stride)
     out_pos = 0
     for y in range(height):
-        raw[out_pos] = 0
-        raw[out_pos + 1:out_pos + 1 + stride] = mv[y * stride:(y + 1) * stride]
+        row = mv[y * stride:(y + 1) * stride]
+        best_f = 0
+        best_buf = row
+        best_score = sum(b if b < 128 else 256 - b for b in row)
+
+        if bpp <= stride:
+            sub = bytearray(stride)
+            for i in range(bpp):
+                sub[i] = row[i]
+            for i in range(bpp, stride):
+                sub[i] = (row[i] - row[i - bpp]) & 255
+            score = sum(b if b < 128 else 256 - b for b in sub)
+            if score < best_score:
+                best_f, best_buf, best_score = 1, sub, score
+
+        if y > 0:
+            up = bytearray(stride)
+            for i in range(stride):
+                up[i] = (row[i] - prev[i]) & 255
+            score = sum(b if b < 128 else 256 - b for b in up)
+            if score < best_score:
+                best_f, best_buf, best_score = 2, up, score
+
+            paeth = bytearray(stride)
+            for i in range(bpp):
+                paeth[i] = (row[i] - prev[i]) & 255
+            for i in range(bpp, stride):
+                a = row[i - bpp]
+                b = prev[i]
+                c = prev[i - bpp]
+                p = a + b - c
+                pa = abs(p - a)
+                pb = abs(p - b)
+                pc = abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                paeth[i] = (row[i] - pr) & 255
+            score = sum(b if b < 128 else 256 - b for b in paeth)
+            if score < best_score:
+                best_f, best_buf, best_score = 4, paeth, score
+
+        raw[out_pos] = best_f
+        raw[out_pos + 1:out_pos + 1 + stride] = best_buf
         out_pos += 1 + stride
+        prev = row
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=6)
+    idat = zlib.compress(bytes(raw), level=9)
     png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(png)
@@ -298,11 +338,15 @@ def generate_disc_assets():
             board[idx + 2] = bb
             board[idx + 3] = ba
 
-    write_png(HOME_OUT / "psx_neutral.png", pw, ph, neutral, 6)
+    # Encode neutral as Gray+Alpha (R=G=B) and opacity as Grayscale (R=G=B, A=255).
+    neutral_ga = bytearray(pw * ph * 2)
+    neutral_ga[0::2] = neutral[0::4]
+    neutral_ga[1::2] = neutral[3::4]
+    opacity_g = opac[0::4]
+    write_png(HOME_OUT / "psx_neutral.png", pw, ph, neutral_ga, 4)
     write_png(HOME_OUT / "psx_silhouette.png", pw, ph, sil, 6)
-    write_png(HOME_OUT / "psx_opacity.png", pw, ph, opac, 6)
+    write_png(HOME_OUT / "psx_opacity.png", pw, ph, opacity_g, 0)
     write_png(HOME_OUT / "psx_board.png", pw, ph, board, 6)
-    write_png(HOME_OUT / "psx_board_battery.png", pw, ph, board, 6)
 
     # Annular back shell SVG (even-odd hole for hollow center spindle!)
     # Uses #ff00ff (plastic), #800080 (floor), #400040 (deep) for board.rs shading.
@@ -327,7 +371,7 @@ def generate_disc_assets():
     )
     (HOME_OUT / "psx_shell.svg").write_text(shell_svg, encoding="utf-8")
 
-    # Empty chip SVG (single_core = true in Phase 1).
+    # Empty chip SVG (PSX uses its flip-side optical underside instead of board chips).
     chip_svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}"></svg>\n'
     (HOME_OUT / "psx_chip.svg").write_text(chip_svg, encoding="utf-8")
 
@@ -534,7 +578,6 @@ def generate_slot_bars():
             copper_mid=(160, 92, 38),
             copper_lo=(76, 38, 14),
             moat_rgb=(28, 30, 34),
-            floor=(42, 44, 50),
             led=(82, 206, 114),
             ink=(94, 168, 178),
             light_boost=30,
@@ -544,7 +587,6 @@ def generate_slot_bars():
             tray_lo=34.0,
             tray_ao=0.58,
             latch_rgb=(176, 179, 184),
-            is_dark=False,
         ),
         "_dark": dict(
             plastic=(42, 44, 48),
@@ -556,7 +598,6 @@ def generate_slot_bars():
             copper_mid=(118, 68, 28),
             copper_lo=(50, 26, 10),
             moat_rgb=(8, 9, 11),
-            floor=(14, 15, 18),
             led=(74, 152, 92),
             ink=(92, 148, 158),
             light_boost=24,
@@ -566,7 +607,6 @@ def generate_slot_bars():
             tray_lo=24.0,
             tray_ao=0.68,
             latch_rgb=(74, 78, 84),
-            is_dark=True,
         ),
         "_light": dict(
             plastic=(226, 225, 220),
@@ -578,7 +618,6 @@ def generate_slot_bars():
             copper_mid=(168, 98, 42),
             copper_lo=(84, 44, 16),
             moat_rgb=(44, 46, 52),
-            floor=(58, 60, 66),
             led=(120, 184, 134),
             ink=(108, 158, 166),
             light_boost=20,
@@ -588,7 +627,6 @@ def generate_slot_bars():
             tray_lo=30.0,
             tray_ao=0.50,
             latch_rgb=(210, 209, 204),
-            is_dark=False,
         ),
     }
 
@@ -663,7 +701,6 @@ def generate_slot_bars():
         c_mid = t["copper_mid"]
         c_lo = t["copper_lo"]
         mr, mg, mb = t["moat_rgb"]
-        fr, fg, fb = t["floor"]
         led_r, led_g, led_b = t["led"]
         ink_rgb = t["ink"]
         lboost = t["light_boost"]
@@ -675,7 +712,6 @@ def generate_slot_bars():
         latch_rgb = t["latch_rgb"]
 
         back = bytearray(pw * ph * 4)
-        front = bytearray(pw * ph * 4)
 
         for py in range(ph):
             y = (py + 0.5) * inv_k
@@ -866,11 +902,6 @@ def generate_slot_bars():
                 fr_r = clamp_u8(r_c)
                 fr_g = clamp_u8(g_c)
                 fr_b = clamp_u8(b_c)
-                fr_a = clamp_u8((1.0 - bay_m) * notch_alpha * 255.0)
-                front[idx] = fr_r
-                front[idx + 1] = fr_g
-                front[idx + 2] = fr_b
-                front[idx + 3] = fr_a
 
                 if bay_m <= 0.0:
                     back[idx] = fr_r
@@ -1272,12 +1303,10 @@ def generate_slot_bars():
                 back[idx + 3] = clamp_u8(notch_alpha * 255.0)
 
         # Stamp crisp upside-down OPEN (left) and POWER (right) button labels
-        for buf in (back, front):
-            _stamp_button_label_upside_down(buf, pw, ph, K, opn_x, opn_y, "OPEN", ink_rgb)
-            _stamp_button_label_upside_down(buf, pw, ph, K, pwr_x, pwr_y, "POWER", ink_rgb)
+        _stamp_button_label_upside_down(back, pw, ph, K, opn_x, opn_y, "OPEN", ink_rgb)
+        _stamp_button_label_upside_down(back, pw, ph, K, pwr_x, pwr_y, "POWER", ink_rgb)
 
         write_png(HOME_OUT / f"slot_back_psx{suffix}.png", pw, ph, back, 6)
-        write_png(HOME_OUT / f"slot_front_psx{suffix}.png", pw, ph, front, 6)
 
 
 # ---- Wallpaper Mosaic Generator (2048x2048 8-bit grayscale, tiling) ----
@@ -1291,16 +1320,6 @@ class MosaicCanvas:
     def __init__(self, size):
         self.size = size
         self.buf = bytearray(size * size)
-
-    def _stamp_pixel(self, x, y, cov):
-        val = int(cov * 255.0 + 0.5)
-        if val <= 0:
-            return
-        if val > 255:
-            val = 255
-        idx = (y % self.size) * self.size + (x % self.size)
-        if val > self.buf[idx]:
-            self.buf[idx] = val
 
     def line(self, x0, y0, x1, y1, half_w):
         pad = half_w + 1.5
@@ -1513,4 +1532,4 @@ if __name__ == "__main__":
     generate_disc_assets()
     generate_slot_bars()
     generate_wallpaper()
-    print("wrote PSX disc assets, 6 slot bars, and PSX.png wallpaper")
+    print("wrote PSX disc assets, 3 slot bars, and PSX.png wallpaper")

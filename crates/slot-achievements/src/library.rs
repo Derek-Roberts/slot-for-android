@@ -31,7 +31,7 @@ fn required_hash_version(path: &Path) -> u8 {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if matches!(ext.as_str(), "chd" | "pbp" | "cue" | "iso" | "m3u" | "") {
+    if matches!(ext.as_str(), "chd" | "pbp" | "cue" | "iso" | "m3u") {
         PSX_HASH_VERSION
     } else {
         0

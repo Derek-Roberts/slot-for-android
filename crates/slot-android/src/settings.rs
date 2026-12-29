@@ -1525,8 +1525,8 @@ pub const ANDROID_RECENTS_KEY: usize = 185;
 /// Slot Cap Press (3.5.0-rc1), on the handhelds with a slot cap; their Slot
 /// Cap Hold is On Eject's key.
 pub const ANDROID_PRESS_KEY: usize = 186;
-/// PlayStation 1 settings keys: Default Core (reserved for Phase 2), Shader,
-/// Frame Blending, Bezel (custom overlays), Vignette, Curvature.
+/// PlayStation 1 settings keys: Default Core, Shader, Frame Blending,
+/// Bezel (custom overlays), Vignette, Curvature.
 pub const CORE_PSX_KEY: usize = 187;
 pub const SHADER_PSX_KEY: usize = 188;
 pub const BLENDING_PSX_KEY: usize = 189;

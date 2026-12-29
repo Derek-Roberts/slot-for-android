@@ -89,84 +89,124 @@ internal fun MainActivity.sendPadButton(event: KeyEvent, keyCode: Int, pressed: 
     sendKey(event, keyCode, pressed, fromStick(event))
 }
 
+private const val AXIS_BIT_LTRIGGER = 1 shl 0
+private const val AXIS_BIT_BRAKE = 1 shl 1
+private const val AXIS_BIT_RTRIGGER = 1 shl 2
+private const val AXIS_BIT_GAS = 1 shl 3
+private const val AXIS_BIT_LEFT = 1 shl 4
+private const val AXIS_BIT_RIGHT_ZRZ = 1 shl 5
+private const val AXIS_BIT_RIGHT_RXRY = 1 shl 6
+private const val AXIS_BIT_MASK_TRIGGERS = AXIS_BIT_LTRIGGER or AXIS_BIT_BRAKE or AXIS_BIT_RTRIGGER or AXIS_BIT_GAS
+private const val AXIS_BIT_MASK_STICKS = AXIS_BIT_LEFT or AXIS_BIT_RIGHT_ZRZ or AXIS_BIT_RIGHT_RXRY
+
+private fun MainActivity.axisMask(device: InputDevice, source: Int): Int {
+    val cached = deviceAxisMasks.get(device.id, -1)
+    if (cached != -1) return cached
+    fun has(axis: Int): Boolean =
+        device.getMotionRange(axis, source) != null || device.getMotionRange(axis) != null
+    var mask = 0
+    if (has(MotionEvent.AXIS_LTRIGGER)) mask = mask or AXIS_BIT_LTRIGGER
+    if (has(MotionEvent.AXIS_BRAKE)) mask = mask or AXIS_BIT_BRAKE
+    if (has(MotionEvent.AXIS_RTRIGGER)) mask = mask or AXIS_BIT_RTRIGGER
+    if (has(MotionEvent.AXIS_GAS)) mask = mask or AXIS_BIT_GAS
+    if (has(MotionEvent.AXIS_X) && has(MotionEvent.AXIS_Y)) mask = mask or AXIS_BIT_LEFT
+    if (has(MotionEvent.AXIS_Z) && has(MotionEvent.AXIS_RZ)) mask = mask or AXIS_BIT_RIGHT_ZRZ
+    if (has(MotionEvent.AXIS_RX) && has(MotionEvent.AXIS_RY)) mask = mask or AXIS_BIT_RIGHT_RXRY
+    deviceAxisMasks.put(device.id, mask)
+    return mask
+}
+
+private fun readTriggerAxis(
+    event: MotionEvent,
+    axisA: Int,
+    hasA: Boolean,
+    axisB: Int,
+    hasB: Boolean,
+    historyIndex: Int,
+): Float {
+    val a = if (!hasA) Float.NaN
+        else if (historyIndex < 0) event.getAxisValue(axisA)
+        else event.getHistoricalAxisValue(axisA, historyIndex)
+    val b = if (!hasB) Float.NaN
+        else if (historyIndex < 0) event.getAxisValue(axisB)
+        else event.getHistoricalAxisValue(axisB, historyIndex)
+    return when {
+        !a.isNaN() && !b.isNaN() -> maxOf(a, b)
+        !a.isNaN() -> a
+        else -> b
+    }
+}
+
 /** Read analog L2/R2 trigger axes (AXIS_LTRIGGER/AXIS_BRAKE, AXIS_RTRIGGER/AXIS_GAS)
  *  from joystick MotionEvents without disturbing D-pad hat or left-stick handling. */
 internal fun MainActivity.pollAnalogTriggers(event: MotionEvent, device: InputDevice) {
-    fun hasAxis(axis: Int): Boolean =
-        device.getMotionRange(axis, event.source) != null || device.getMotionRange(axis) != null
+    val mask = axisMask(device, event.source)
+    if (mask and AXIS_BIT_MASK_TRIGGERS == 0) return
 
-    val hasLTrigger = hasAxis(MotionEvent.AXIS_LTRIGGER)
-    val hasBrake = hasAxis(MotionEvent.AXIS_BRAKE)
-    val hasRTrigger = hasAxis(MotionEvent.AXIS_RTRIGGER)
-    val hasGas = hasAxis(MotionEvent.AXIS_GAS)
-    if (!hasLTrigger && !hasBrake && !hasRTrigger && !hasGas) return
-
-    fun readTrigger(aAxis: Int, hasA: Boolean, bAxis: Int, hasB: Boolean, historyIndex: Int): Float {
-        fun read(axis: Int, present: Boolean): Float =
-            if (!present) Float.NaN
-            else if (historyIndex < 0) event.getAxisValue(axis)
-            else event.getHistoricalAxisValue(axis, historyIndex)
-        val a = read(aAxis, hasA)
-        val b = read(bAxis, hasB)
-        return when {
-            !a.isNaN() && !b.isNaN() -> maxOf(a, b)
-            !a.isNaN() -> a
-            else -> b
-        }
-    }
-
+    val hasLTrigger = mask and AXIS_BIT_LTRIGGER != 0
+    val hasBrake = mask and AXIS_BIT_BRAKE != 0
+    val hasRTrigger = mask and AXIS_BIT_RTRIGGER != 0
+    val hasGas = mask and AXIS_BIT_GAS != 0
+    val deviceId = event.deviceId
     var changed = false
-    fun sample(historyIndex: Int) {
-        val l2 = readTrigger(MotionEvent.AXIS_LTRIGGER, hasLTrigger, MotionEvent.AXIS_BRAKE, hasBrake, historyIndex)
-        analogTriggers.onAxis(event.deviceId, 0, l2)?.let { pressed ->
+    val history = event.historySize
+    for (i in 0..history) {
+        val hi = if (i == history) -1 else i
+        val l2 = readTriggerAxis(event, MotionEvent.AXIS_LTRIGGER, hasLTrigger, MotionEvent.AXIS_BRAKE, hasBrake, hi)
+        val l2State = analogTriggers.onAxis(deviceId, 0, l2)
+        if (l2State != null) {
             if (!changed) {
                 warmedCandidate.set(null)
                 wakeCarouselRender()
                 changed = true
             }
-            sendKey(event, KeyEvent.KEYCODE_BUTTON_L2, pressed)
+            sendKey(event, KeyEvent.KEYCODE_BUTTON_L2, l2State)
         }
-        val r2 = readTrigger(MotionEvent.AXIS_RTRIGGER, hasRTrigger, MotionEvent.AXIS_GAS, hasGas, historyIndex)
-        analogTriggers.onAxis(event.deviceId, 1, r2)?.let { pressed ->
+        val r2 = readTriggerAxis(event, MotionEvent.AXIS_RTRIGGER, hasRTrigger, MotionEvent.AXIS_GAS, hasGas, hi)
+        val r2State = analogTriggers.onAxis(deviceId, 1, r2)
+        if (r2State != null) {
             if (!changed) {
                 warmedCandidate.set(null)
                 wakeCarouselRender()
                 changed = true
             }
-            sendKey(event, KeyEvent.KEYCODE_BUTTON_R2, pressed)
+            sendKey(event, KeyEvent.KEYCODE_BUTTON_R2, r2State)
         }
     }
-
-    for (i in 0 until event.historySize) sample(i)
-    sample(-1)
 }
 
 /** Read normalized analog thumbstick axes (left X/Y, right Z/RZ or RX/RY) from
  *  joystick MotionEvents and send changes to the native engine. */
 internal fun MainActivity.pollAnalogSticks(event: MotionEvent, device: InputDevice) {
-    fun hasAxis(axis: Int): Boolean =
-        device.getMotionRange(axis, event.source) != null || device.getMotionRange(axis) != null
-    fun readAxis(axis: Int): Float = if (hasAxis(axis)) event.getAxisValue(axis) else 0f
+    val mask = axisMask(device, event.source)
+    if (mask and AXIS_BIT_MASK_STICKS == 0) return
 
-    val hasLeft = hasAxis(MotionEvent.AXIS_X) && hasAxis(MotionEvent.AXIS_Y)
-    val hasRightZRz = hasAxis(MotionEvent.AXIS_Z) && hasAxis(MotionEvent.AXIS_RZ)
-    val hasRightRxRy = hasAxis(MotionEvent.AXIS_RX) && hasAxis(MotionEvent.AXIS_RY)
-    if (!hasLeft && !hasRightZRz && !hasRightRxRy) return
-
-    val lx = if (hasLeft) readAxis(MotionEvent.AXIS_X) else 0f
-    val ly = if (hasLeft) readAxis(MotionEvent.AXIS_Y) else 0f
+    val lx = if (mask and AXIS_BIT_LEFT != 0) event.getAxisValue(MotionEvent.AXIS_X) else 0f
+    val ly = if (mask and AXIS_BIT_LEFT != 0) event.getAxisValue(MotionEvent.AXIS_Y) else 0f
     // Android Gamepad standard maps the right stick to AXIS_Z/AXIS_RZ; fall
     // back to AXIS_RX/AXIS_RY for controllers that report it there.
-    val (rx, ry) = when {
-        hasRightZRz -> readAxis(MotionEvent.AXIS_Z) to readAxis(MotionEvent.AXIS_RZ)
-        hasRightRxRy -> readAxis(MotionEvent.AXIS_RX) to readAxis(MotionEvent.AXIS_RY)
-        else -> 0f to 0f
+    val rx: Float
+    val ry: Float
+    if (mask and AXIS_BIT_RIGHT_ZRZ != 0) {
+        rx = event.getAxisValue(MotionEvent.AXIS_Z)
+        ry = event.getAxisValue(MotionEvent.AXIS_RZ)
+    } else if (mask and AXIS_BIT_RIGHT_RXRY != 0) {
+        rx = event.getAxisValue(MotionEvent.AXIS_RX)
+        ry = event.getAxisValue(MotionEvent.AXIS_RY)
+    } else {
+        rx = 0f
+        ry = 0f
     }
-    val prev = lastSticks.getOrPut(event.deviceId) { FloatArray(4) }
+    val deviceId = event.deviceId
+    var prev = lastSticks.get(deviceId)
+    if (prev == null) {
+        prev = FloatArray(4)
+        lastSticks.put(deviceId, prev)
+    }
     if (prev[0] == lx && prev[1] == ly && prev[2] == rx && prev[3] == ry) return
     prev[0] = lx; prev[1] = ly; prev[2] = rx; prev[3] = ry
-    if (event.deviceId !in knownControllers && isController(device)) pushControllers()
-    nativePadSticks(event.deviceId, lx, ly, rx, ry)
+    if (!knownControllers.contains(deviceId) && isController(device)) pushControllers()
+    nativePadSticks(deviceId, lx, ly, rx, ry)
 }
 
 /** A D-pad key Android made from a controller's left stick. */

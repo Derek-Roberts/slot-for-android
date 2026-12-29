@@ -34,9 +34,9 @@ internal object SlotArtSet {
     private const val HACK_NAMES = "HACKS.names"
     private const val HACK_PLATFORMS = "HACKS.platforms"
     private val hackIndexes = listOf(HACKS, HACK_NAMES, HACK_PLATFORMS)
-    // Every shelf with a label base: PICO-8's labels are its carts' own
-    // pictures, so the art set has no PICO8 index to ask for.
-    private val platforms = Systems.PLATFORMS.filter { it != Systems.PICO8 }
+    // Every shelf with a published art-set index: PICO-8 uses cart pictures,
+    // and PSX does not have a published index on art.slot-android.app yet.
+    private val platforms = Systems.PLATFORMS.filter { it != Systems.PICO8 && it != Systems.PSX }
         .flatMap { Systems.artKeys(it) }.toSet() + hackIndexes
 
     class Entry(val type: String, val region: String, val file: String) {

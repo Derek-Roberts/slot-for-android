@@ -17,15 +17,23 @@ internal class AnalogTriggers {
         const val KEY_BUTTON_R2 = 105
     }
 
-    private class State {
+    private class State(val deviceId: Int) {
         val keyDown = BooleanArray(2)
         val axisDown = BooleanArray(2)
         val sent = BooleanArray(2)
     }
 
-    private val devices = HashMap<Int, State>()
+    // Kept as a tiny ArrayList (1-4 controllers typical) so pure-JVM unit tests
+    // run with no Android framework stubs and hot-path lookups never box Ints.
+    private val devices = ArrayList<State>(4)
 
-    private fun state(deviceId: Int): State = devices.getOrPut(deviceId) { State() }
+    private fun state(deviceId: Int): State {
+        for (i in 0 until devices.size) {
+            val s = devices[i]
+            if (s.deviceId == deviceId) return s
+        }
+        return State(deviceId).also { devices.add(it) }
+    }
 
     /** Update analog axis state for [index] (0 = L2, 1 = R2). Returns the new
      *  effective state when it changes, or null if unchanged. */
@@ -57,7 +65,12 @@ internal class AnalogTriggers {
     }
 
     fun removeDevice(deviceId: Int) {
-        devices.remove(deviceId)
+        for (i in 0 until devices.size) {
+            if (devices[i].deviceId == deviceId) {
+                devices.removeAt(i)
+                return
+            }
+        }
     }
 
     fun reset() {

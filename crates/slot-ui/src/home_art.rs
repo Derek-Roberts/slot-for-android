@@ -90,7 +90,7 @@ pub(crate) struct MouldArt {
     pub decal: Option<&'static [u8]>,
     pub shell_svg: &'static str,
     pub board: &'static [u8],
-    pub board_battery: &'static [u8],
+    pub board_battery: Option<&'static [u8]>,
     pub chip_svg: &'static str,
     /// The outline when the shell leaves part of it open (the WonderSwan's
     /// and Lynx's exposed contacts, drawn by the decal): else the neutral
@@ -123,7 +123,7 @@ macro_rules! art {
             decal: $decal,
             shell_svg: include_str!(concat!("../../../assets/home/", $name, "_shell.svg")),
             board: include_bytes!(concat!("../../../assets/home/", $name, "_board.png")),
-            board_battery: include_bytes!(concat!("../../../assets/home/", $name, "_board_battery.png")),
+            board_battery: Some(include_bytes!(concat!("../../../assets/home/", $name, "_board_battery.png"))),
             chip_svg: include_str!(concat!("../../../assets/home/", $name, "_chip.svg")),
             silhouette: None,
             opacity: None,
@@ -282,12 +282,23 @@ static ARTS: [MouldArt; 28] = [
     // hollow center spindle hole and an annular printable label ring
     // (cart::label_frame). Flips to its optical underside to pick between
     // SwanStation and PCSX ReARMed.
-    art!("psx", 312, (2, 2, 308, 308),
-        [(0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)],
-        (0.0, 0.0, 0.0, 0.0), [24, 24, 28],
-        None,
-        Some(include_bytes!("../../../assets/home/psx_silhouette.png")),
-        Some(include_bytes!("../../../assets/home/psx_opacity.png")), false),
+    MouldArt {
+        h: 312,
+        label: (2, 2, 308, 308),
+        footprints: [(0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)],
+        title: (0.0, 0.0, 0.0, 0.0),
+        colour: [24, 24, 28],
+        neutral: include_bytes!("../../../assets/home/psx_neutral.png"),
+        decal: None,
+        shell_svg: include_str!("../../../assets/home/psx_shell.svg"),
+        board: include_bytes!("../../../assets/home/psx_board.png"),
+        board_battery: None,
+        chip_svg: include_str!("../../../assets/home/psx_chip.svg"),
+        silhouette: Some(include_bytes!("../../../assets/home/psx_silhouette.png")),
+        opacity: Some(include_bytes!("../../../assets/home/psx_opacity.png")),
+        single_core: false,
+        lid: None,
+    },
     // Drawn by tools/android-mould/make.py: the label is the game's icon
     // (218x218) and its name on a band under it (34), on the window's whole
     // floor, its corners rounded as the floor's (cart::label_frame). One
