@@ -1594,6 +1594,14 @@ fn copy_home_map(
     filled
 }
 
+fn home_map_valid_len(filled: usize, coverage: &[u8]) -> usize {
+    if coverage.is_empty() || coverage.first() == Some(&1) {
+        filled
+    } else {
+        0
+    }
+}
+
 impl LibretroCore {
     fn copy_home_achievement_map(&self, map: &HomeMap, ram: &mut [u8], coverage: &mut [u8]) -> usize {
         let source = unsafe { (self.api.get_memory_data)(MEMORY_SYSTEM_RAM) } as *const u8;
@@ -1641,8 +1649,9 @@ impl RetroCore for LibretroCore {
         }
         if let Some(map) = home_map(console) {
             // Valid only with the work RAM itself mapped at address 0.
+            // PSX passes an empty coverage slice (flat 2 MiB RAM in runtime.c).
             let filled = self.copy_home_achievement_map(&map, ram, coverage);
-            return [if coverage.first() == Some(&1) { filled } else { 0 }, 0, 0];
+            return [home_map_valid_len(filled, coverage), 0, 0];
         }
         self.achievement_memory(ram)
     }
@@ -4213,6 +4222,22 @@ mod tests {
         );
         assert_eq!(coverage[0], 0);
         assert_eq!(coverage[0x1FFFFF], 0);
+
+        // Flat-RAM mode (PSX console 12): empty coverage still copies 2 MiB and reports valid.
+        let mut empty_cov = Vec::new();
+        let filled_flat = copy_home_map(
+            &map,
+            &[],
+            psx_ram.as_ptr(),
+            psx_ram.len(),
+            ptr::null(),
+            0,
+            &mut ram,
+            &mut empty_cov,
+        );
+        assert_eq!(filled_flat, 0x200000);
+        assert_eq!(home_map_valid_len(filled_flat, &empty_cov), 0x200000);
+        assert_eq!(home_map_valid_len(0, &empty_cov), 0);
     }
 
     #[test]
